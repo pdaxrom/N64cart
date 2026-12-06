@@ -279,6 +279,8 @@ void flash_quad_cont_read_mode(void)
 
     ssi_hw->ssienr = 0;
 
+    ssi_hw->ctrlr1 = FLASH_QUAD_BURST_WORDS - 1;
+
     ssi_hw->spi_ctrlr0 = (MODE_CONTINUOS_READ << SSI_SPI_CTRLR0_XIP_CMD_LSB)
                          | /* Mode bits to keep flash in continuous read mode */
                          (ADDR_L << SSI_SPI_CTRLR0_ADDR_L_LSB) |    /* (Address + mode bits) / 4 */

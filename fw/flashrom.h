@@ -47,9 +47,52 @@ uint32_t flash_read32(uint32_t addr);
 #define MODE_CONTINUOS_READ 0xa0
 #endif
 
+#ifndef FLASH_QUAD_BURST_WORDS
+#define FLASH_QUAD_BURST_WORDS 8
+#endif
+
 void flash_quad_gpio_init(void);
 
 void flash_quad_cont_read_mode(void);
+
+static inline void flash_quad_burst_drain(void)
+{
+    while (!(ssi_hw->sr & SSI_SR_TFE_BITS) || (ssi_hw->sr & SSI_SR_BUSY_BITS)) {
+        if (ssi_hw->sr & SSI_SR_RFNE_BITS) {
+            (void)ssi_hw->dr0;
+        }
+    }
+    while (ssi_hw->sr & SSI_SR_RFNE_BITS) {
+        (void)ssi_hw->dr0;
+    }
+}
+
+static inline void flash_quad_burst_start(uint32_t addr, uint32_t ndf, uint32_t *cur_ndf)
+{
+    while (!(ssi_hw->sr & SSI_SR_TFE_BITS) || (ssi_hw->sr & SSI_SR_BUSY_BITS)) {
+    }
+
+    if (ndf != *cur_ndf) {
+        ssi_hw->ssienr = 0;
+        ssi_hw->ctrlr1 = ndf;
+        ssi_hw->ssienr = 1;
+        *cur_ndf = ndf;
+    }
+
+#if defined(DISABLE_FLASH_ADDR_32) && (DISABLE_FLASH_ADDR_32 == 1)
+    ssi_hw->dr0 = (addr << 8) | MODE_CONTINUOS_READ;
+#else
+    ssi_hw->dr0 = addr;
+    ssi_hw->dr0 = MODE_CONTINUOS_READ;
+#endif
+}
+
+static inline uint16_t flash_quad_burst_get16(void)
+{
+    while (!(ssi_hw->sr & SSI_SR_RFNE_BITS)) {
+    }
+    return ssi_hw->dr0;
+}
 
 uint16_t inline flash_quad_read16(uint32_t addr)
 {
@@ -65,8 +108,10 @@ uint16_t inline flash_quad_read16(uint32_t addr)
     return ssi_hw->dr0;
 }
 
-void inline flash_quad_exit_cont_read_mode()
+static inline void flash_quad_exit_cont_read_mode(void)
 {
+    flash_quad_burst_drain();
+
 #if defined(DISABLE_FLASH_ADDR_32) && (DISABLE_FLASH_ADDR_32 == 1)
     ssi_hw->dr0 = 0x0;
 #else
@@ -74,7 +119,5 @@ void inline flash_quad_exit_cont_read_mode()
     ssi_hw->dr0 = 0x0;
 #endif
 
-    while (!(ssi_hw->sr & SSI_SR_RFNE_BITS)) {
-    }
-    (void)ssi_hw->dr0;
+    flash_quad_burst_drain();
 }

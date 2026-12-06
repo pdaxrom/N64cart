@@ -74,6 +74,30 @@ static inline uint32_t resolve_sram_address(uint32_t address)
     return resolved_address;
 }
 
+static inline uint32_t pi_rom_burst_start(uint32_t pi_addr, uint32_t *cur_ndf)
+{
+    uint32_t page = (pi_addr & 0x3ffffff) >> 12;
+    uint32_t page_off = pi_addr & 0xfff;
+    uint32_t sector = rom_lookup[page];
+    uint32_t mapped_addr = (sector << 12) | page_off;
+    uint32_t burst = FLASH_QUAD_BURST_WORDS;
+    uint32_t rem_words = (0x1000 - page_off) >> 1;
+
+    if (rem_words < FLASH_QUAD_BURST_WORDS) {
+        if (rem_words == 0) {
+            burst = 1;
+        } else {
+            uint32_t next_page = (page + 1) & 0x3fff;
+            if (rom_lookup[next_page] != sector + 1) {
+                burst = rem_words;
+            }
+        }
+    }
+
+    flash_quad_burst_start(mapped_addr, burst - 1, cur_ndf);
+    return burst;
+}
+
 void n64_pi(void)
 {
     PIO pio = pio0;
@@ -90,7 +114,6 @@ void n64_pi(void)
     uint32_t last_addr = 0;
     uint32_t word;
 
-    uint32_t mapped_addr;
     uint32_t sram_address;
 
     enum {
@@ -129,10 +152,19 @@ void n64_pi(void)
         last_addr = addr;
 
         if (last_addr >= 0x10000000 && last_addr <= 0x1FBFFFFF) {
-            do {
-                mapped_addr = (rom_lookup[(last_addr & 0x3ffffff) >> 12]) << 12 | (last_addr & 0xfff);
-                word = flash_quad_read16(mapped_addr);
+            uint32_t cur_ndf = ssi_hw->ctrlr1;
+            uint32_t burst_addr = last_addr;
+            uint32_t burst_rem = pi_rom_burst_start(burst_addr, &cur_ndf);
+            burst_addr += burst_rem << 1;
 
+            word = flash_quad_burst_get16();
+            burst_rem--;
+            if (burst_rem == 0) {
+                burst_rem = pi_rom_burst_start(burst_addr, &cur_ndf);
+                burst_addr += burst_rem << 1;
+            }
+
+            do {
                 while ((pio->fstat & 0x100) != 0) {
                 }
                 addr = pio->rxf[0];
@@ -142,8 +174,16 @@ void n64_pi(void)
                 } else if (!(addr & 1)) {
                     break;
                 }
-                last_addr += 2;
+
+                word = flash_quad_burst_get16();
+                burst_rem--;
+                if (burst_rem == 0) {
+                    burst_rem = pi_rom_burst_start(burst_addr, &cur_ndf);
+                    burst_addr += burst_rem << 1;
+                }
             } while (true);
+
+            flash_quad_burst_drain();
 #if PI_SRAM
         } else if (last_addr >= 0x08000000 && last_addr <= 0x0FFFFFFF) {
             if (!(sys64_ctrl_reg & 0x200)) {
