@@ -25,6 +25,7 @@
 // 0x0001 - force ssi cs
 // 0x0010 - enable qspi
 // 0x0100 - unlock sram access
+// 0x0200 - enable flash ram mode
 // 0x1000 - enable 16Kbit eeprom
 //
 uint16_t sys64_ctrl_reg = 0x11;
@@ -37,7 +38,7 @@ uint16_t sys64_ctrl_reg = 0x11;
 //
 volatile uint16_t usb64_ctrl_reg = 0x0000;
 
-uint8_t pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2 + 2048 + 512];
+uint8_t pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2 + 2048 + 512] __attribute__((aligned(4)));
 uint16_t *pi_rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
 uint8_t *si_eeprom = &pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2];
 
@@ -55,26 +56,402 @@ void restore_rom_lookup(void)
     __dmb();
 }
 
-static inline uint32_t resolve_sram_address(uint32_t address)
+static uint32_t __attribute__((noinline)) fram_erase_step(uint32_t cur)
 {
-    if (sys64_ctrl_reg & 0x100) {
-        return address & 0x3ffff;
-    }
-
-    uint32_t bank = (address >> 18) & 0x3;
-    uint32_t resolved_address;
-
-    if (bank) {
-        resolved_address = address & (SRAM_256KBIT_SIZE - 1);
-        resolved_address |= bank << 15;
-    } else {
-        resolved_address = address & (SRAM_1MBIT_SIZE - 1);
-    }
-
-    return resolved_address;
+    uint32_t *dst = (uint32_t *)&sram_16[cur];
+    dst[0] = 0xffffffffu;
+    dst[1] = 0xffffffffu;
+    dst[2] = 0xffffffffu;
+    dst[3] = 0xffffffffu;
+    return cur + 8;
 }
 
-static inline uint32_t pi_rom_burst_start(uint32_t pi_addr, uint32_t *cur_ndf)
+static void __attribute__((noinline)) fram_erase_finish(uint32_t cur, uint32_t end)
+{
+    memset(&sram_16[cur], 0xff, (end - cur) << 1);
+}
+
+static const uint16_t flash_id[4] = { 0x1111, 0x8001, 0x00c2, 0x001e };
+
+static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_addr, bool *rom_burst_dirty,
+                                                         bool *fram_reset_req)
+{
+    uint32_t addr = 0;
+    uint32_t word = 0;
+    uint32_t flags;
+    uint16_t ctrl_reg;
+    static const uintptr_t fw_binary_end = (uintptr_t) & __flash_binary_end;
+
+#if PI_USBCTRL
+    if (last_addr >= 0x1fe00000 && last_addr <= 0x1fefffff) {
+        uint32_t sram_address = (last_addr & 0xfffff) | USBCTRL_BASE;
+        do {
+            word = *((uint32_t *) sram_address);
+            if (usb64_ctrl_reg & 0x80) {
+                word = __builtin_bswap32(word);
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = word >> 16;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = word & 0xffff;
+            } else if (addr & 1) {
+                word = (addr >> 16) | word;
+                if (usb64_ctrl_reg & 0x80) {
+                    word = __builtin_bswap32(word);
+                }
+                *((uint32_t *) sram_address) = word;
+            } else {
+                break;
+            }
+
+            sram_address += 4;
+        } while (true);
+        return addr;
+    }
+#endif
+
+    if (last_addr == 0x1fd01000) {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x00 : 0x02) | ((uart_get_hw(
+                                  UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x00 : 0x01) | 0x00f0;
+            } else if (addr & 1) {
+                word = (addr >> 16) | word;
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01004) {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = uart_get_hw(UART_ID)->dr;
+            } else if (addr & 1) {
+                uart_get_hw(UART_ID)->dr = (addr >> 16) & 0xff;
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01008) {
+        static uint32_t led_reg = 0;
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = led_reg >> 16;
+            } else if (addr & 1) {
+                led_reg = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = led_reg & 0xffff;
+            } else if (addr & 1) {
+                led_reg = (addr >> 16) | led_reg;
+#ifdef PICO_DEFAULT_LED_PIN
+#if PICO_LED_WS2812 == 1
+                set_rgb_led(led_reg);
+#else
+                gpio_put(PICO_DEFAULT_LED_PIN, led_reg & 0x01);
+#endif
+#endif
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd0100c) {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = sys64_ctrl_reg;
+            } else if (addr & 1) {
+                ctrl_reg = addr >> 16;
+
+                if (ctrl_reg & 0x01) {
+                    if (!(sys64_ctrl_reg & 0x01)) {
+                        flash_cs_force(1);
+                    }
+                } else {
+                    if ((sys64_ctrl_reg & 0x01)) {
+                        flash_cs_force(0);
+                    }
+                }
+
+                if (ctrl_reg & 0x10) {
+                    if (!(sys64_ctrl_reg & 0x10)) {
+                        flash_quad_cont_read_mode();
+                        *rom_burst_dirty = false;
+                    }
+                } else {
+                    if (sys64_ctrl_reg & 0x10) {
+                        flash_quad_exit_cont_read_mode();
+                        flash_spi_mode();
+                        *rom_burst_dirty = false;
+                    }
+                }
+
+                if ((ctrl_reg ^ sys64_ctrl_reg) & 0x200) {
+                    *fram_reset_req = true;
+                }
+
+                sys64_ctrl_reg = ctrl_reg;
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01010) {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                flags = ssi_hw->sr;
+                pio->txf[0] = ((flags & SSI_SR_TFNF_BITS) ? 0x01 : 0x00) | ((flags & SSI_SR_RFNE_BITS) ? 0x02 : 0x00);
+            } else if (addr & 1) {
+                word = (addr >> 16) | word;
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01014) {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = ssi_hw->dr0;
+            } else if (addr & 1) {
+                ssi_hw->dr0 = addr >> 16;
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01018) {
+        static const uint32_t fw_size = fw_binary_end - XIP_BASE;
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = fw_size >> 16;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = fw_size & 0xffff;
+            } else if (addr & 1) {
+                word = (addr >> 16) | word;
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01020) {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = usb64_ctrl_reg;
+#if PI_USBCTRL
+                gpio_put(N64_INT, 1);
+                usb64_ctrl_reg &= ~0x8000;
+                if (usb64_ctrl_reg & 0x10) {
+                    *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
+                }
+#endif
+            } else if (addr & 1) {
+                uint16_t prev_ctrl = usb64_ctrl_reg;
+                ctrl_reg = addr >> 16;
+
+#if PI_USBCTRL
+                if ((ctrl_reg & 0x0001) || !(ctrl_reg & 0x0010)) {
+                    gpio_put(N64_INT, 1);
+                    ctrl_reg &= ~0x8000;
+                }
+
+                usb64_ctrl_reg = ctrl_reg;
+
+                if (ctrl_reg & 0x0001) {
+                    if (!(prev_ctrl & 0x0001)) {
+                        reset_block(RESETS_RESET_USBCTRL_BITS);
+                    }
+                } else {
+                    if (prev_ctrl & 0x0001) {
+                        unreset_block_wait(RESETS_RESET_USBCTRL_BITS);
+                    }
+                }
+
+                if (ctrl_reg & 0x0010) {
+                    if (!(prev_ctrl & 0x0010)) {
+                        gpio_put(N64_INT, 1);
+                        // irq_set_mask_enabled(1 << USBCTRL_IRQ, true);
+                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICPR_OFFSET)) = 1 << USBCTRL_IRQ;
+                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
+                    }
+                } else {
+                    if (prev_ctrl & 0x0010) {
+                        // irq_set_mask_enabled(1 << USBCTRL_IRQ, false);
+                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICER_OFFSET)) = 1 << USBCTRL_IRQ;
+                    }
+                }
+#else
+                usb64_ctrl_reg = ctrl_reg;
+#endif
+            } else {
+                break;
+            }
+        } while (true);
+    } else {
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = 0xdead;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+#ifdef DEBUG_PI
+            set_rgb_led(0xff0000);
+            printf("%08X\n", last_addr);
+#endif
+            if (addr == 0) {
+                pio->txf[0] = 0xbeef;
+            } else if (addr & 1) {
+                word = (addr >> 16) | word;
+            } else {
+                break;
+            }
+        } while (true);
+    }
+
+    return addr;
+}
+
+static uint32_t __attribute__((noinline)) pi_rom_burst_start(uint32_t pi_addr)
 {
     uint32_t page = (pi_addr & 0x3ffffff) >> 12;
     uint32_t page_off = pi_addr & 0xfff;
@@ -94,8 +471,60 @@ static inline uint32_t pi_rom_burst_start(uint32_t pi_addr, uint32_t *cur_ndf)
         }
     }
 
-    flash_quad_burst_start(mapped_addr, burst - 1, cur_ndf);
+    uint32_t cur_ndf = ssi_hw->ctrlr1;
+    flash_quad_burst_start(mapped_addr, burst - 1, &cur_ndf);
     return burst;
+}
+
+static uint32_t __attribute__((noinline)) handle_rom_pi(PIO pio, uint32_t last_addr, bool rom_burst_dirty)
+{
+    if (rom_burst_dirty) {
+        flash_quad_burst_drain();
+    }
+
+    uint32_t burst_addr = last_addr;
+    uint32_t burst_rem = pi_rom_burst_start(burst_addr);
+    burst_addr += burst_rem << 1;
+
+    uint32_t word = flash_quad_burst_get16();
+    burst_rem--;
+
+    uint32_t addr;
+    if (__builtin_expect(burst_rem == 0, 0)) {
+        while ((pio->fstat & 0x100) != 0) {
+        }
+        addr = pio->rxf[0];
+
+        if (addr == 0) {
+            pio->txf[0] = word;
+        } else if (!(addr & 1)) {
+            return addr;
+        }
+
+        burst_rem = pi_rom_burst_start(burst_addr);
+        burst_addr += burst_rem << 1;
+        word = flash_quad_burst_get16();
+        burst_rem--;
+    }
+
+    do {
+        while ((pio->fstat & 0x100) != 0) {
+        }
+        addr = pio->rxf[0];
+
+        if (addr == 0) {
+            pio->txf[0] = word;
+        } else if (!(addr & 1)) {
+            return addr;
+        }
+
+        word = flash_quad_burst_get16();
+        burst_rem--;
+        if (__builtin_expect(burst_rem == 0, 0)) {
+            burst_rem = pi_rom_burst_start(burst_addr);
+            burst_addr += burst_rem << 1;
+        }
+    } while (true);
 }
 
 void n64_pi(void)
@@ -112,7 +541,6 @@ void n64_pi(void)
     }
 
     uint32_t last_addr = 0;
-    uint32_t word;
 
     uint32_t sram_address;
 
@@ -128,20 +556,19 @@ void n64_pi(void)
         FLASH_CMD_READ_ARRAY = 0xf0
     };
 
-    uint16_t flash_id[4] = { 0x1111, 0x8001, 0x00c2, 0x001e };
     uint16_t flash_buffer[64];
 
     uint16_t fram_mode = 0;
     uint16_t fram_mode_tmp = 0;
     uint16_t fram_page = 0;
-    uint32_t fram_erase_counter = 0;
+    uint32_t fram_erase_ptr = 0;
+    uint32_t fram_erase_end = 0;
 
     uint32_t fram_status = 0;
     uint32_t fram_word = 0;
 
-    uint32_t flags;
-    uint16_t ctrl_reg;
-    static const uintptr_t fw_binary_end = (uintptr_t) & __flash_binary_end;
+    bool rom_burst_dirty = false;
+    bool fram_reset_req = false;
 
     // uint32_t addr = pio_sm_get_blocking(pio, 0);
     while ((pio->fstat & 0x100) != 0) {
@@ -151,97 +578,146 @@ void n64_pi(void)
     do {
         last_addr = addr;
 
-        if (last_addr >= 0x10000000 && last_addr <= 0x1FBFFFFF) {
-            uint32_t cur_ndf = ssi_hw->ctrlr1;
-            uint32_t burst_addr = last_addr;
-            uint32_t burst_rem = pi_rom_burst_start(burst_addr, &cur_ndf);
-            burst_addr += burst_rem << 1;
-
-            word = flash_quad_burst_get16();
-            burst_rem--;
-            if (burst_rem == 0) {
-                burst_rem = pi_rom_burst_start(burst_addr, &cur_ndf);
-                burst_addr += burst_rem << 1;
-            }
-
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = word;
-                } else if (!(addr & 1)) {
-                    break;
-                }
-
-                word = flash_quad_burst_get16();
-                burst_rem--;
-                if (burst_rem == 0) {
-                    burst_rem = pi_rom_burst_start(burst_addr, &cur_ndf);
-                    burst_addr += burst_rem << 1;
-                }
-            } while (true);
-
-            flash_quad_burst_drain();
 #if PI_SRAM
-        } else if (last_addr >= 0x08000000 && last_addr <= 0x0FFFFFFF) {
+        if (__builtin_expect((last_addr >> 27) == 1, 1)) {
             if (!(sys64_ctrl_reg & 0x200)) {
-                sram_address = resolve_sram_address(last_addr) >> 1;
-                do {
-                    while ((pio->fstat & 0x100) != 0) {
-                    }
-                    addr = pio->rxf[0];
-
-                    if (addr == 0) {
-                        pio->txf[0] = sram_16[sram_address++];
-                    } else if (addr & 1) {
-                        sram_16[sram_address++] = addr >> 16;
-                    } else {
-                        break;
-                    }
-                } while (true);
-            } else if (!(last_addr & 0x00010000)) {
-                if (fram_mode == FLASH_CMD_READ_ARRAY || fram_mode == FLASH_CMD_PAGE_PROGRAM) {
-                    sram_address = (fram_mode == FLASH_CMD_READ_ARRAY) ? (last_addr & 0xffff) : ((last_addr & 0x7f) >> 1);
+                if (__builtin_expect(sys64_ctrl_reg & 0x100, 0)) {
+                    const uint32_t sram_total_words = sizeof(pi_sram) >> 1;
+                    sram_address = (last_addr & 0x3ffff) >> 1;
+                    uint32_t next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
                     do {
                         while ((pio->fstat & 0x100) != 0) {
                         }
                         addr = pio->rxf[0];
 
                         if (addr == 0) {
-                            pio->txf[0] = sram_16[sram_address++];
+                            pio->txf[0] = next_word;
+                            sram_address++;
+                            next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
                         } else if (addr & 1) {
-                            flash_buffer[sram_address++] = addr >> 16;
+                            if (sram_address < sram_total_words) {
+                                sram_16[sram_address] = addr >> 16;
+                            }
+                            sram_address++;
+                            next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
                         } else {
                             break;
                         }
-                        sram_address &= 0xffff;
-                    } while (true);
-                } else if (fram_mode == FLASH_CMD_ID) {
-                    sram_address = 0;
-                    do {
-                        while ((pio->fstat & 0x100) != 0) {
-                        }
-                        addr = pio->rxf[0];
-
-                        if (addr == 0) {
-                            pio->txf[0] = flash_id[sram_address++];
-                        } else if (addr & 1) {
-                            //flash_buffer[sram_address++] = addr >> 16;
-                        } else {
-                            break;
-                        }
-                        sram_address &= 0x3;
                     } while (true);
                 } else {
-                    fram_word = fram_status;
+                    uint32_t bank = (last_addr >> 18) & 0x3;
+                    uint32_t sram_base = bank ? (bank << 14) : 0;
+                    uint32_t sram_mask = bank ? ((SRAM_256KBIT_SIZE >> 1) - 1) : ((SRAM_1MBIT_SIZE >> 1) - 1);
+                    sram_address = (last_addr >> 1) & sram_mask;
+                    uint32_t next_word = sram_16[sram_base | sram_address];
                     do {
                         while ((pio->fstat & 0x100) != 0) {
                         }
                         addr = pio->rxf[0];
 
                         if (addr == 0) {
+                            pio->txf[0] = next_word;
+                            sram_address = (sram_address + 1) & sram_mask;
+                            next_word = sram_16[sram_base | sram_address];
+                        } else if (addr & 1) {
+                            sram_16[sram_base | sram_address] = addr >> 16;
+                            sram_address = (sram_address + 1) & sram_mask;
+                            next_word = sram_16[sram_base | sram_address];
+                        } else {
+                            break;
+                        }
+                    } while (true);
+                }
+            } else if (!(last_addr & 0x00010000)) {
+                if (fram_mode == FLASH_CMD_READ_ARRAY) {
+                    if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                        fram_erase_finish(fram_erase_ptr, fram_erase_end);
+                        fram_erase_ptr = fram_erase_end;
+                        fram_status = 0x08;
+                    }
+                    sram_address = last_addr & 0xffff;
+                    uint32_t next_word = sram_16[sram_address];
+                    do {
+                        while ((pio->fstat & 0x100) != 0) {
+                        }
+                        addr = pio->rxf[0];
+
+                        if (addr == 0) {
+                            pio->txf[0] = next_word;
+                            sram_address = (sram_address + 1) & 0xffff;
+                            next_word = sram_16[sram_address];
+                        } else if (addr & 1) {
+                            sram_address = (sram_address + 1) & 0xffff;
+                            next_word = sram_16[sram_address];
+                        } else {
+                            break;
+                        }
+                    } while (true);
+                } else if (fram_mode == FLASH_CMD_PAGE_PROGRAM) {
+                    sram_address = (last_addr & 0x7f) >> 1;
+                    uint32_t next_word = flash_buffer[sram_address];
+                    do {
+                        while ((pio->fstat & 0x100) != 0) {
+                            if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                                fram_erase_ptr = fram_erase_step(fram_erase_ptr);
+                                if (fram_erase_ptr >= fram_erase_end) {
+                                    fram_status = 0x08;
+                                }
+                            }
+                        }
+                        addr = pio->rxf[0];
+
+                        if (addr == 0) {
+                            pio->txf[0] = next_word;
+                            sram_address = (sram_address + 1) & 0x3f;
+                            next_word = flash_buffer[sram_address];
+                        } else if (addr & 1) {
+                            flash_buffer[sram_address] = addr >> 16;
+                            sram_address = (sram_address + 1) & 0x3f;
+                            next_word = flash_buffer[sram_address];
+                        } else {
+                            break;
+                        }
+                    } while (true);
+                } else if (fram_mode == FLASH_CMD_ID) {
+                    sram_address = (last_addr >> 1) & 0x3;
+                    uint32_t next_word = flash_id[sram_address];
+                    do {
+                        while ((pio->fstat & 0x100) != 0) {
+                            if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                                fram_erase_ptr = fram_erase_step(fram_erase_ptr);
+                                if (fram_erase_ptr >= fram_erase_end) {
+                                    fram_status = 0x08;
+                                }
+                            }
+                        }
+                        addr = pio->rxf[0];
+
+                        if (addr == 0) {
+                            pio->txf[0] = next_word;
+                            sram_address = (sram_address + 1) & 0x3;
+                            next_word = flash_id[sram_address];
+                        } else if (addr & 1) {
+                            sram_address = (sram_address + 1) & 0x3;
+                            next_word = flash_id[sram_address];
+                        } else {
+                            break;
+                        }
+                    } while (true);
+                } else {
+                    do {
+                        while ((pio->fstat & 0x100) != 0) {
+                            if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                                fram_erase_ptr = fram_erase_step(fram_erase_ptr);
+                                if (fram_erase_ptr >= fram_erase_end) {
+                                    fram_status = 0x08;
+                                }
+                            }
+                        }
+                        addr = pio->rxf[0];
+
+                        if (addr == 0) {
+                            fram_word = fram_status;
                             pio->txf[0] = fram_word >> 16;
                         } else if (addr & 1) {
                             if (fram_mode == FLASH_CMD_STATUS) {
@@ -252,19 +728,17 @@ void n64_pi(void)
                         }
 
                         while ((pio->fstat & 0x100) != 0) {
+                            if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                                fram_erase_ptr = fram_erase_step(fram_erase_ptr);
+                                if (fram_erase_ptr >= fram_erase_end) {
+                                    fram_status = 0x08;
+                                }
+                            }
                         }
                         addr = pio->rxf[0];
 
                         if (addr == 0) {
                             pio->txf[0] = fram_word & 0xffff;
-                            if (fram_erase_counter) {
-                                memset(&sram_16[fram_erase_counter], 0xff, 0x1000);
-                                fram_erase_counter += 0x800;
-                                if (fram_erase_counter == 0x10000) {
-                                    fram_erase_counter = 0;
-                                    fram_status = 0x08;
-                                }
-                            }
                         } else if (addr & 1) {
                             if (fram_mode == FLASH_CMD_STATUS) {
                                 fram_status = (addr >> 16) | fram_status;
@@ -277,10 +751,17 @@ void n64_pi(void)
             } else {
                 do {
                     while ((pio->fstat & 0x100) != 0) {
+                        if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                            fram_erase_ptr = fram_erase_step(fram_erase_ptr);
+                            if (fram_erase_ptr >= fram_erase_end) {
+                                fram_status = 0x08;
+                            }
+                        }
                     }
                     addr = pio->rxf[0];
 
                     if (addr == 0) {
+                        fram_word = fram_status;
                         pio->txf[0] = fram_word >> 16;
                     } else if (addr & 1) {
                         fram_word = addr & 0xffff0000;
@@ -289,6 +770,12 @@ void n64_pi(void)
                     }
 
                     while ((pio->fstat & 0x100) != 0) {
+                        if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                            fram_erase_ptr = fram_erase_step(fram_erase_ptr);
+                            if (fram_erase_ptr >= fram_erase_end) {
+                                fram_status = 0x08;
+                            }
+                        }
                     }
                     addr = pio->rxf[0];
 
@@ -300,12 +787,13 @@ void n64_pi(void)
 
                         if (fram_mode_tmp == FLASH_CMD_EXECUTE_ERASE) {
                             if (fram_mode == FLASH_CMD_CHIP_ERASE) {
-                                memset(sram_16, 0xff, 0x1000);
-                                fram_erase_counter = 0x800;
+                                fram_erase_ptr = 0;
+                                fram_erase_end = SRAM_1MBIT_SIZE >> 1;
                                 fram_status = 0x02;
                             } else if (fram_mode == FLASH_CMD_SECTOR_ERASE) {
-                                memset(&sram_16[fram_page << 6], 0xff, 128);
-                                fram_status = 0x08;
+                                fram_erase_ptr = (fram_page & 0x380) << 6;
+                                fram_erase_end = fram_erase_ptr + 0x2000;
+                                fram_status = 0x02;
                             }
                             fram_mode = fram_mode_tmp;
                             continue;
@@ -313,12 +801,16 @@ void n64_pi(void)
 
                         fram_mode = fram_mode_tmp;
 
-                        if (fram_word == FLASH_CMD_ID) {
+                        if (fram_mode == FLASH_CMD_ID) {
                             continue;
                         } else if (fram_mode == FLASH_CMD_SECTOR_ERASE) {
                             fram_page = fram_word & 0x3ff;
                             continue;
                         } else if (fram_mode == FLASH_CMD_PROGRAM_PAGE) {
+                            if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {
+                                fram_erase_finish(fram_erase_ptr, fram_erase_end);
+                                fram_erase_ptr = fram_erase_end;
+                            }
                             memmove(&sram_16[(fram_word & 0x3ff) << 6], flash_buffer, 128);
                             fram_status = 0x04;
                             continue;
@@ -328,364 +820,26 @@ void n64_pi(void)
                         break;
                     }
                 } while (true);
-                continue;
             }
+        } else
 #endif
-#if PI_USBCTRL
-        } else if (last_addr >= 0x1fe00000 && last_addr <= 0x1fefffff) {
-            sram_address = (last_addr & 0xfffff) | USBCTRL_BASE;
-            do {
-                word = *((uint32_t *) sram_address);
-                if (usb64_ctrl_reg & 0x80) {
-                    word = __builtin_bswap32(word);
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = word >> 16;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = word & 0xffff;
-                } else if (addr & 1) {
-                    word = (addr >> 16) | word;
-                    if (usb64_ctrl_reg & 0x80) {
-                        word = __builtin_bswap32(word);
-                    }
-                    *((uint32_t *) sram_address) = word;
-                } else {
-                    break;
-                }
-
-                sram_address += 4;
-            } while (true);
-#endif
-        } else if (last_addr == 0x1fd01000) {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x00 : 0x02) | ((uart_get_hw(
-                                      UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x00 : 0x01) | 0x00f0;
-                } else if (addr & 1) {
-                    word = (addr >> 16) | word;
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd01004) {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = uart_get_hw(UART_ID)->dr;
-                } else if (addr & 1) {
-                    uart_get_hw(UART_ID)->dr = (addr >> 16) & 0xff;
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd01008) {
-            static uint32_t led_reg = 0;
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = led_reg >> 16;
-                } else if (addr & 1) {
-                    led_reg = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = led_reg & 0xffff;
-                } else if (addr & 1) {
-                    led_reg = (addr >> 16) | led_reg;
-#ifdef PICO_DEFAULT_LED_PIN
-#if PICO_LED_WS2812 == 1
-                    set_rgb_led(led_reg);
-#else
-                    gpio_put(PICO_DEFAULT_LED_PIN, led_reg & 0x01);
-#endif
-#endif
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd0100c) {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = sys64_ctrl_reg;
-                } else if (addr & 1) {
-                    ctrl_reg = addr >> 16;
-
-                    if (ctrl_reg & 0x01) {
-                        if (!(sys64_ctrl_reg & 0x01)) {
-                            flash_cs_force(1);
-                        }
-                    } else {
-                        if ((sys64_ctrl_reg & 0x01)) {
-                            flash_cs_force(0);
-                        }
-                    }
-
-                    if (ctrl_reg & 0x10) {
-                        if (!(sys64_ctrl_reg & 0x10)) {
-                            flash_quad_cont_read_mode();
-                        }
-                    } else {
-                        if (sys64_ctrl_reg & 0x10) {
-                            flash_quad_exit_cont_read_mode();
-                            flash_spi_mode();
-                        }
-                    }
-
-                    sys64_ctrl_reg = ctrl_reg;
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd01010) {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    flags = ssi_hw->sr;
-                    pio->txf[0] = ((flags & SSI_SR_TFNF_BITS) ? 0x01 : 0x00) | ((flags & SSI_SR_RFNE_BITS) ? 0x02 : 0x00);
-                } else if (addr & 1) {
-                    word = (addr >> 16) | word;
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd01014) {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] =  ssi_hw->dr0;
-                } else if (addr & 1) {
-                    ssi_hw->dr0 = addr >> 16;
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd01018) {
-            static const uint32_t fw_size = fw_binary_end - XIP_BASE;
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = fw_size >> 16;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = fw_size & 0xffff;
-                } else if (addr & 1) {
-                    word = (addr >> 16) | word;
-                } else {
-                    break;
-                }
-            } while (true);
-        } else if (last_addr == 0x1fd01020) {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = usb64_ctrl_reg;
-#if PI_USBCTRL
-                    gpio_put(N64_INT, 1);
-                    usb64_ctrl_reg &= ~0x8000;
-                    if (usb64_ctrl_reg & 0x10) {
-                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
-                    }
-#endif
-                } else if (addr & 1) {
-                    uint16_t prev_ctrl = usb64_ctrl_reg;
-                    ctrl_reg = addr >> 16;
-
-#if PI_USBCTRL
-                    if ((ctrl_reg & 0x0001) || !(ctrl_reg & 0x0010)) {
-                        gpio_put(N64_INT, 1);
-                        ctrl_reg &= ~0x8000;
-                    }
-
-                    usb64_ctrl_reg = ctrl_reg;
-
-                    if (ctrl_reg & 0x0001) {
-                        if (!(prev_ctrl & 0x0001)) {
-                            reset_block(RESETS_RESET_USBCTRL_BITS);
-                        }
-                    } else {
-                        if (prev_ctrl & 0x0001) {
-                            unreset_block_wait(RESETS_RESET_USBCTRL_BITS);
-                        }
-                    }
-
-                    if (ctrl_reg & 0x0010) {
-                        if (!(prev_ctrl & 0x0010)) {
-                            gpio_put(N64_INT, 1);
-                            // irq_set_mask_enabled(1 << USBCTRL_IRQ, true);
-                            *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICPR_OFFSET)) = 1 << USBCTRL_IRQ;
-                            *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
-                        }
-                    } else {
-                        if (prev_ctrl & 0x0010) {
-                            // irq_set_mask_enabled(1 << USBCTRL_IRQ, false);
-                            *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICER_OFFSET)) = 1 << USBCTRL_IRQ;
-                        }
-                    }
-#else
-                    usb64_ctrl_reg = ctrl_reg;
-#endif
-                } else {
-                    break;
-                }
-            } while (true);
+        if (__builtin_expect(last_addr >= 0x10000000 && last_addr <= 0x1FBFFFFF, 1)) {
+            addr = handle_rom_pi(pio, last_addr, rom_burst_dirty);
+            rom_burst_dirty = true;
         } else {
-            do {
-                while ((pio->fstat & 0x100) != 0) {
+            addr = handle_ctrl_pi(pio, last_addr, &rom_burst_dirty, &fram_reset_req);
+            if (__builtin_expect(fram_reset_req, 0)) {
+                if (fram_erase_ptr < fram_erase_end) {
+                    fram_erase_finish(fram_erase_ptr, fram_erase_end);
                 }
-                addr = pio->rxf[0];
-
-                if (addr == 0) {
-                    pio->txf[0] = 0xdead;
-                } else if (addr & 1) {
-                    word = addr & 0xffff0000;
-                } else {
-                    break;
-                }
-
-                while ((pio->fstat & 0x100) != 0) {
-                }
-                addr = pio->rxf[0];
-
-#ifdef DEBUG_PI
-                set_rgb_led(0xff0000);
-                printf("%08X\n", last_addr);
-#endif
-                if (addr == 0) {
-                    pio->txf[0] = 0xbeef;
-                } else if (addr & 1) {
-                    word = (addr >> 16) | word;
-                } else {
-                    break;
-                }
-            } while (true);
+                fram_mode = FLASH_CMD_NONE;
+                fram_page = 0;
+                fram_erase_ptr = 0;
+                fram_erase_end = 0;
+                fram_status = 0;
+                fram_word = 0;
+                fram_reset_req = false;
+            }
         }
     } while (1);
 }

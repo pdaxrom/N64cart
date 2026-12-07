@@ -57,14 +57,13 @@ void flash_quad_cont_read_mode(void);
 
 static inline void flash_quad_burst_drain(void)
 {
-    while (!(ssi_hw->sr & SSI_SR_TFE_BITS) || (ssi_hw->sr & SSI_SR_BUSY_BITS)) {
-        if (ssi_hw->sr & SSI_SR_RFNE_BITS) {
+    uint32_t sr;
+    do {
+        sr = ssi_hw->sr;
+        if (sr & SSI_SR_RFNE_BITS) {
             (void)ssi_hw->dr0;
         }
-    }
-    while (ssi_hw->sr & SSI_SR_RFNE_BITS) {
-        (void)ssi_hw->dr0;
-    }
+    } while (!(sr & SSI_SR_TFE_BITS) || (sr & (SSI_SR_BUSY_BITS | SSI_SR_RFNE_BITS)));
 }
 
 static inline void flash_quad_burst_start(uint32_t addr, uint32_t ndf, uint32_t *cur_ndf)
