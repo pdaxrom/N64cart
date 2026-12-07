@@ -130,7 +130,27 @@ static bool romfs_ready = false;
 
 static int do_step = STEP_LOGO;
 
-static bool force_fram = false;
+static const uint8_t default_save_types[] = {
+    1, /* SRAM 256K */
+    6, /* SRAM 768K */
+    2, /* SRAM 1M */
+    5, /* FRAM 1M */
+    3, /* EEP 4K */
+    4, /* EEP 16K */
+    0, /* NONE */
+};
+
+static const char *const default_save_names[] = {
+    "SRAM 256K",
+    "SRAM 768K",
+    "SRAM 1M",
+    "FRAM 1M",
+    "EEP 4K",
+    "EEP 16K",
+    "NONE",
+};
+
+static int default_save_idx = 0;
 
 static int flash_access_lock_depth;
 static bool flash_access_restore_cart;
@@ -508,12 +528,14 @@ static void load_background_image(void)
 static bool get_rom_name(char *name, int size, bool *adv, uint8_t *opts)
 {
     n64cart_sram_unlock();
+    uint32_t rom_start = (pi_io_read(N64CART_ROM_LOOKUP) >> 16) << 12;
+    n64cart_sram_lock();
+
     flash_access_lock();
     flash_mode(0);
-    flash_read(((pi_io_read(N64CART_ROM_LOOKUP) >> 16) << 12) + 0x3b, (void *)name, 5);
+    flash_read(rom_start + 0x3b, (void *)name, 5);
     flash_mode(1);
     flash_access_unlock();
-    n64cart_sram_lock();
 
     for (int i = 0; i < 4; i++) {
         if (!isalnum((int)name[i])) {
@@ -1077,6 +1099,7 @@ static void run_rom(display_context_t disp, const char *path, const char *addon_
         int cic_id = 2;
         int save_type = 0;
         int rom_detected = 0;
+        bool adv = false;
 
         if (addon_path) {
             const char *addon_name = strrchr(addon_path, '/');
@@ -1115,7 +1138,6 @@ static void run_rom(display_context_t disp, const char *path, const char *addon_
                 *tmp = '\0';
             }
         } else {
-            bool adv;
             uint8_t opts;
             snprintf(save_name, sizeof(save_name), "%s", saves_dir);
             if (get_rom_name(&save_name[strlen(saves_dir)], sizeof(save_name) - strlen(saves_dir), &adv, &opts)) {
@@ -1127,6 +1149,19 @@ static void run_rom(display_context_t disp, const char *path, const char *addon_
                     rom_detected = get_cic_save(&save_name[strlen(saves_dir) + 1], &cic_id, &save_type);
                 }
             }
+        }
+
+        int default_save = default_save_types[default_save_idx];
+
+        if ((!rom_detected || (adv && save_type == 0)) && default_save != 0) {
+            memset(save_name, 0, sizeof(save_name));
+            snprintf(save_name, sizeof(save_name) - 5, "%s%s", saves_dir, rom_name);
+            char *tmp = strrchr(save_name, '.');
+            if (tmp) {
+                *tmp = '\0';
+            }
+            save_type = default_save;
+            rom_detected = 1;
         }
 
         syslog(LOG_INFO, "rom detected %d, cic_id %d, save_type %d", rom_detected, cic_id, save_type);
@@ -1285,7 +1320,7 @@ static void run_rom(display_context_t disp, const char *path, const char *addon_
                     }
 
                     for (int i = 0; i < save_file_size; i += 4) {
-                        io_write(pi_addr + i, 0);
+                        io_write(pi_addr + i, *((uint32_t *) & save_data[i]));
                     }
                 }
             }
@@ -1296,9 +1331,13 @@ static void run_rom(display_context_t disp, const char *path, const char *addon_
             n64cart_sram_lock();
         }
 
-        if (save_type == 5 || (save_type == 0 && force_fram)) {
+        if (save_type == 5 || (save_type == 0 && default_save == 5)) {
             syslog(LOG_INFO, "switch to Flash RAM mode");
             n64cart_fram_mode();
+        } else if (save_type == 0 && default_save == 3) {
+            n64cart_eeprom_16kbit(false);
+        } else if (save_type == 0 && default_save == 4) {
+            n64cart_eeprom_16kbit(true);
         }
 
         OS_INFO->tv_type = get_tv_type();
@@ -1338,6 +1377,11 @@ int main(void)
     joypad_init();
 
     dma_wait();
+    /* Reset Domain 2 PI timings in case a previous game left fast SRAM/FlashRAM timings across warm reset */
+    *(volatile uint32_t *)0xa4600024 = 0x40;
+    *(volatile uint32_t *)0xa4600028 = 0x12;
+    *(volatile uint32_t *)0xa460002c = 0x07;
+    *(volatile uint32_t *)0xa4600030 = 0x03;
 
     io_write(N64CART_LED_CTRL, 0);
 
@@ -1629,7 +1673,8 @@ int main(void)
             continue;
         }
 
-        snprintf(txt_tv_type_msg, sizeof(txt_tv_type_msg), "%s mode, default %s save", tv_type_str[get_tv_type()], force_fram ? "FRAM" : "SRAM");
+        snprintf(txt_tv_type_msg, sizeof(txt_tv_type_msg), "%s mode, default %s save",
+                 tv_type_str[get_tv_type()], default_save_names[default_save_idx]);
 
         /* Text */
         graphics_draw_text(disp, valign(txt_title_1), 10 * scr_scale, txt_title_1);
@@ -1730,7 +1775,7 @@ int main(void)
 
             continue;
         } else if (pressed.c_up) {
-            force_fram = !force_fram;
+            default_save_idx = (default_save_idx + 1) % (int)(sizeof(default_save_types) / sizeof(default_save_types[0]));
         }
 #ifndef NO_FILE_DELETION
         else if (pressed.c_left) {
