@@ -32,9 +32,11 @@ static void ep2_in_handler(uint8_t * buf, uint16_t len);
 
 //
 static void isr_usbctrl(void);
+static void usb_reset_endpoints_state(void);
 
 //
 static bool usbd_enabled = false;
+static volatile bool usbd_in_isr = false;
 
 // Global device address
 static bool should_set_address = false;
@@ -234,8 +236,8 @@ static void usb_device_init()
 
     // Enable USB interrupt at processor
     disable_interrupts();
-    set_CART_interrupt(1);
     register_CART_handler(isr_usbctrl);
+    set_CART_interrupt(1);
     enable_interrupts();
 
     // Mux the controller to the onboard usb phy
@@ -397,6 +399,7 @@ static void usb_bus_reset(void)
     should_set_address = false;
     pi_io_write((uintptr_t) & usb_hw->dev_addr_ctrl, 0);
     configured = false;
+    usb_reset_endpoints_state();
 }
 
 /**
@@ -492,6 +495,7 @@ static void usb_set_device_configuration(volatile struct usb_setup_packet *pkt)
 #ifdef DEBUG_INFO
     syslog(LOG_DEBUG, "USB Device configured");
 #endif
+    usb_reset_endpoints_state();
     usb_start_transfer(usb_get_endpoint_configuration(EP1_OUT_ADDR), NULL, 64);
 }
 
@@ -653,6 +657,7 @@ static void usb_handle_buff_status()
 /// \tag::isr_setup_packet[]
 static void isr_usbctrl(void)
 {
+    usbd_in_isr = true;
     // USB interrupt handler
     uint32_t status = pi_io_read((uintptr_t) & usb_hw->ints);
     uint32_t handled = 0;
@@ -689,6 +694,7 @@ static void isr_usbctrl(void)
     }
 
     (void)pi_io_read(N64CART_USBCFG);
+    usbd_in_isr = false;
 }
 
 /**
@@ -724,6 +730,26 @@ static struct ack_header ackn;
 static int current_req;
 static int flash_stage;
 static volatile bool spi_mode_ack_pending = false;
+
+static void usb_reset_endpoints_state(void)
+{
+    struct usb_endpoint_configuration *ep_in = usb_get_endpoint_configuration(EP1_OUT_ADDR);
+    struct usb_endpoint_configuration *ep_out = usb_get_endpoint_configuration(EP2_IN_ADDR);
+
+    if (ep_in) {
+        ep_in->next_pid = 0;
+        pi_io_write((uintptr_t) ep_in->buffer_control, 0);
+    }
+    if (ep_out) {
+        ep_out->next_pid = 0;
+        pi_io_write((uintptr_t) ep_out->buffer_control, 0);
+    }
+
+    current_req = 0;
+    flash_stage = 0;
+    sector_buffer_pos = 0;
+    spi_mode_ack_pending = false;
+}
 
 void usbd_complete_pending_spi_mode(void)
 {
@@ -869,17 +895,31 @@ void usbd_start(void)
 #ifdef DEBUG_INFO
     syslog(LOG_DEBUG, "USB Device Low-Level hardware example");
 #endif
-    usbd_enabled = true;
-
-    usb_device_init();
+    if (usbd_enabled) {
+        return;
+    }
 
     current_req = 0;
     flash_stage = 0;
+    usbd_in_isr = false;
+
+    usb_device_init();
+
+    usbd_enabled = true;
 }
 
 void usbd_finish(void)
 {
-    usb_device_finish();
+    if (!usbd_enabled) {
+        return;
+    }
 
     usbd_enabled = false;
+    usb_device_finish();
+    usbd_in_isr = false;
+}
+
+bool usbd_can_mask_irq(void)
+{
+    return usbd_enabled && !usbd_in_isr;
 }

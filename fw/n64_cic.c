@@ -146,6 +146,7 @@ static bool check_running(void)
 #ifdef DEBUG_INFO
         printf("N64 NMI\n");
 #endif
+        gpio_put(N64_INT, 1);
         restore_rom_lookup();
     }
 #endif

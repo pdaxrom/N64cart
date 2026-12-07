@@ -344,6 +344,8 @@ void usb_handle_config_descriptor(volatile struct usb_setup_packet *pkt)
  * @brief Handle a BUS RESET from the host by setting the device address back to 0.
  *
  */
+static void usb_reset_endpoints_state(void);
+
 void usb_bus_reset(void)
 {
     // Set address back to 0
@@ -351,6 +353,7 @@ void usb_bus_reset(void)
     should_set_address = false;
     usb_hw->dev_addr_ctrl = 0;
     configured = false;
+    usb_reset_endpoints_state();
 }
 
 /**
@@ -447,6 +450,7 @@ void usb_set_device_configuration(volatile struct usb_setup_packet *pkt)
 #ifdef DEBUG_INFO
     printf("USB Device configured\n");
 #endif
+    usb_reset_endpoints_state();
     usb_start_transfer(usb_get_endpoint_configuration(EP1_OUT_ADDR), NULL, 64);
 }
 
@@ -672,6 +676,25 @@ static struct ack_header ackn;
 
 static int current_req;
 static int flash_stage;
+
+static void usb_reset_endpoints_state(void)
+{
+    struct usb_endpoint_configuration *ep_in = usb_get_endpoint_configuration(EP1_OUT_ADDR);
+    struct usb_endpoint_configuration *ep_out = usb_get_endpoint_configuration(EP2_IN_ADDR);
+
+    if (ep_in) {
+        ep_in->next_pid = 0;
+        *ep_in->buffer_control = 0;
+    }
+    if (ep_out) {
+        ep_out->next_pid = 0;
+        *ep_out->buffer_control = 0;
+    }
+
+    current_req = 0;
+    flash_stage = 0;
+    sector_buffer_pos = 0;
+}
 
 // Device specific functions
 void ep1_out_handler(uint8_t *buf, uint16_t len)

@@ -35,7 +35,7 @@ uint16_t sys64_ctrl_reg = 0x11;
 // 0x0080 - enable bswap32
 // 0x8000 - interrupt flag
 //
-uint16_t usb64_ctrl_reg = 0x0000;
+volatile uint16_t usb64_ctrl_reg = 0x0000;
 
 uint8_t pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2 + 2048 + 512];
 uint16_t *pi_rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
@@ -615,33 +615,43 @@ void n64_pi(void)
                     }
 #endif
                 } else if (addr & 1) {
+                    uint16_t prev_ctrl = usb64_ctrl_reg;
                     ctrl_reg = addr >> 16;
 
 #if PI_USBCTRL
+                    if ((ctrl_reg & 0x0001) || !(ctrl_reg & 0x0010)) {
+                        gpio_put(N64_INT, 1);
+                        ctrl_reg &= ~0x8000;
+                    }
+
+                    usb64_ctrl_reg = ctrl_reg;
+
                     if (ctrl_reg & 0x0001) {
-                        if (!(usb64_ctrl_reg & 0x0001)) {
+                        if (!(prev_ctrl & 0x0001)) {
                             reset_block(RESETS_RESET_USBCTRL_BITS);
                         }
                     } else {
-                        if (usb64_ctrl_reg & 0x0001) {
+                        if (prev_ctrl & 0x0001) {
                             unreset_block_wait(RESETS_RESET_USBCTRL_BITS);
                         }
                     }
 
                     if (ctrl_reg & 0x0010) {
-                        if (!(usb64_ctrl_reg & 0x0010)) {
+                        if (!(prev_ctrl & 0x0010)) {
+                            gpio_put(N64_INT, 1);
                             // irq_set_mask_enabled(1 << USBCTRL_IRQ, true);
                             *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICPR_OFFSET)) = 1 << USBCTRL_IRQ;
                             *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
                         }
                     } else {
-                        if (usb64_ctrl_reg & 0x0010) {
+                        if (prev_ctrl & 0x0010) {
                             // irq_set_mask_enabled(1 << USBCTRL_IRQ, false);
                             *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICER_OFFSET)) = 1 << USBCTRL_IRQ;
                         }
                     }
-#endif
+#else
                     usb64_ctrl_reg = ctrl_reg;
+#endif
                 } else {
                     break;
                 }

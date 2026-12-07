@@ -28,7 +28,7 @@ struct flash_chip {
 };
 
 extern uint16_t sys64_ctrl_reg;
-extern uint16_t usb64_ctrl_reg;
+extern volatile uint16_t usb64_ctrl_reg;
 
 extern uint8_t pi_sram[];
 extern uint16_t *pi_rom_lookup;

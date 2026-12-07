@@ -134,12 +134,19 @@ static bool force_fram = false;
 
 static int flash_access_lock_depth;
 static bool flash_access_restore_cart;
+static bool flash_access_restore_usb_irq;
 
 static void flash_access_lock(void)
 {
     if (flash_access_lock_depth++ == 0) {
+        disable_interrupts();
         flash_access_restore_cart = (C0_STATUS() & C0_INTERRUPT_CART) != 0;
+        flash_access_restore_usb_irq = usbd_can_mask_irq();
+        if (flash_access_restore_usb_irq) {
+            pi_io_write(N64CART_USBCFG, 0);
+        }
         set_CART_interrupt(0);
+        enable_interrupts();
     }
 }
 
@@ -151,7 +158,13 @@ static void flash_access_unlock(void)
     }
 
     if (--flash_access_lock_depth == 0) {
+        disable_interrupts();
         set_CART_interrupt(flash_access_restore_cart);
+        if (flash_access_restore_usb_irq) {
+            flash_access_restore_usb_irq = false;
+            pi_io_write(N64CART_USBCFG, N64CART_USB_IRQ_ENABLE);
+        }
+        enable_interrupts();
     }
 }
 
@@ -1316,7 +1329,7 @@ int main(void)
 {
     syslog(LOG_INFO, "N64cart manager fw v%d.%d (" GIT_HASH ") by pdaXrom!", FIRMWARE_VERSION / 256,
            FIRMWARE_VERSION % 256);
-    usbd_start();
+    io_write(N64CART_USBCFG, N64CART_USB_RESET);
 
     bool is_hires = is_memory_expanded();
 
@@ -1596,8 +1609,10 @@ int main(void)
                 save_addr = 0;
                 save_size = 0;
                 save_name[0] = 0;
+                usbd_start();
                 continue;
             }
+            usbd_start();
         }
 
         /* Scan for User input */
