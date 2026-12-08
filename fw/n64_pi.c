@@ -32,6 +32,58 @@
 //
 uint16_t sys64_ctrl_reg = 0x11;
 
+#define N64CART_ID_MAGIC           0x4E363443u /* "N64C" */
+
+#if defined(N64CART_RP2040_V2)
+#define N64CART_BOARD_ID           1u
+#elif defined(N64CART_RP2040_V3)
+#define N64CART_BOARD_ID           2u
+#elif defined(N64CART_RP2040_PICO)
+#define N64CART_BOARD_ID           3u
+#elif defined(N64CART_RP2040_PICO_LITE)
+#define N64CART_BOARD_ID           4u
+#else
+#define N64CART_BOARD_ID           0u
+#endif
+
+#if defined(CONFIG_REGION_PAL) && (CONFIG_REGION_PAL == 1)
+#define N64CART_REGION_ID          0x10u
+#else
+#define N64CART_REGION_ID          0x00u
+#endif
+
+#define N64CART_CAP_LED            0x00000100u
+#define N64CART_CAP_RGB_LED        0x00000200u
+#define N64CART_CAP_UART           0x00000400u
+#define N64CART_CAP_USB            0x00000800u
+#define N64CART_CAP_FLASH_ADDR32   0x00001000u
+#define N64CART_CAP_SI_EEPROM_RTC  0x00002000u
+#define N64CART_CAP_SRAM_256K      0x00004000u
+
+static uint32_t get_hw_caps(void)
+{
+    uint32_t caps = N64CART_BOARD_ID | N64CART_REGION_ID | N64CART_CAP_SRAM_256K;
+#ifdef PICO_DEFAULT_LED_PIN
+    caps |= N64CART_CAP_LED;
+#if defined(PICO_LED_WS2812) && (PICO_LED_WS2812 == 1)
+    caps |= N64CART_CAP_RGB_LED;
+#endif
+#endif
+#ifdef PICO_DEFAULT_UART
+    caps |= N64CART_CAP_UART;
+#endif
+#if defined(PI_USBCTRL) && (PI_USBCTRL == 1)
+    caps |= N64CART_CAP_USB;
+#endif
+#ifndef DISABLE_FLASH_ADDR_32
+    caps |= N64CART_CAP_FLASH_ADDR32;
+#endif
+#ifndef N64CART_RP2040_PICO
+    caps |= N64CART_CAP_SI_EEPROM_RTC;
+#endif
+    return caps;
+}
+
 //
 // 0x0001 - reset usb block
 // 0x0010 - enable usb interrupt
@@ -447,8 +499,18 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                 break;
             }
         } while (true);
-    } else if (last_addr == 0x1fd01028 || last_addr == 0x1fd0102c) {
-        uint32_t info_val = (last_addr == 0x1fd01028) ? (uint32_t)FIRMWARE_VERSION : (uint32_t)GIT_HASH_HEX;
+    } else if (last_addr == 0x1fd01028 || last_addr == 0x1fd0102c ||
+               last_addr == 0x1fd01030 || last_addr == 0x1fd01034) {
+        uint32_t info_val;
+        if (last_addr == 0x1fd01028) {
+            info_val = (uint32_t)FIRMWARE_VERSION;
+        } else if (last_addr == 0x1fd0102c) {
+            info_val = (uint32_t)GIT_HASH_HEX;
+        } else if (last_addr == 0x1fd01030) {
+            info_val = N64CART_ID_MAGIC;
+        } else {
+            info_val = get_hw_caps();
+        }
         do {
             while ((pio->fstat & 0x100) != 0) {
             }
