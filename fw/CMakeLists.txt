@@ -88,6 +88,7 @@ list(APPEND CSOURCES
     main.c
     n64_pi.c
     n64_cic.c
+    n64_rtc.c
     n64_si.c
     flashrom.c
     romfs/romfs.c
@@ -110,6 +111,7 @@ list(APPEND SOURCES
     n64.h
     romfs/romfs.h
     n64_si.h
+    n64_rtc.h
     n64_cic.h
     rgb_led.h
 )

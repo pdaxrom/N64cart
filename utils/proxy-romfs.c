@@ -264,6 +264,7 @@ static int usb_romfs(tcp_channel *client)
             }
 
             romfs_req.type = ntohs(romfs_req.type);
+            romfs_req.offset = ntohl(romfs_req.offset);
 
             bulk_transfer(dev_handle, 0x01, (void *)&romfs_req, sizeof(romfs_req), &actual, 5000);
             if (actual != sizeof(romfs_req)) {

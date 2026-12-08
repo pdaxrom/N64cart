@@ -793,6 +793,26 @@ static void ep1_out_handler(uint8_t *buf, uint16_t len)
             ackn.info.vers = reverser32(FIRMWARE_VERSION);
             usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
             return;
+        } else if (current_req == CART_SET_RTC) {
+            uint32_t ts = reverser32(req->offset);
+            n64cart_note_usb_activity();
+            n64cart_rtc_set(ts);
+            ackn.type = reverser16(ACK_NOERROR);
+            ackn.info.start = reverser32(n64cart_rtc_get());
+            ackn.info.size = 0;
+            ackn.info.vers = reverser32(FIRMWARE_VERSION);
+            current_req = 0;
+            usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
+            return;
+        } else if (current_req == CART_GET_RTC) {
+            n64cart_note_usb_activity();
+            ackn.type = reverser16(ACK_NOERROR);
+            ackn.info.start = reverser32(n64cart_rtc_get());
+            ackn.info.size = 0;
+            ackn.info.vers = reverser32(FIRMWARE_VERSION);
+            current_req = 0;
+            usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
+            return;
         } else if (current_req == FLASH_SPI_MODE || current_req == FLASH_QUAD_MODE || current_req == BOOTLOADER_MODE || current_req == CART_REBOOT) {
             n64cart_note_usb_activity();
             if (current_req == FLASH_SPI_MODE) {

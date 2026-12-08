@@ -1364,6 +1364,210 @@ static void run_rom(display_context_t disp, const char *path, const char *addon_
     }
 }
 
+struct manager_rtc_tm {
+    int year;
+    int month;
+    int day;
+    int hour;
+    int min;
+    int sec;
+};
+
+static int manager_rtc_days_in_month(int year, int month)
+{
+    static const int days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (month < 1 || month > 12) {
+        return 31;
+    }
+    if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0))) {
+        return 29;
+    }
+    return days[month - 1];
+}
+
+static void manager_epoch_to_tm(uint32_t epoch, struct manager_rtc_tm *tm)
+{
+    uint32_t days = epoch / 86400u;
+    uint32_t rem = epoch - days * 86400u;
+    tm->hour = (int)(rem / 3600u);
+    rem -= (uint32_t)tm->hour * 3600u;
+    tm->min = (int)(rem / 60u);
+    tm->sec = (int)(rem - (uint32_t)tm->min * 60u);
+
+    int32_t z = (int32_t)days + 719468;
+    int32_t era = (z >= 0 ? z : z - 146096) / 146097;
+    uint32_t doe = (uint32_t)(z - era * 146097);
+    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    int32_t y = (int32_t)yoe + era * 400;
+    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    uint32_t mp = (5u * doy + 2u) / 153u;
+    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
+    uint32_t m = mp + (mp < 10u ? 3u : (uint32_t)-9);
+    if (m <= 2u) {
+        y++;
+    }
+
+    tm->year = (int)y;
+    tm->month = (int)m;
+    tm->day = (int)d;
+}
+
+static uint32_t manager_tm_to_epoch(const struct manager_rtc_tm *tm)
+{
+    int32_t y = tm->year - (tm->month <= 2 ? 1 : 0);
+    int32_t era = (y >= 0 ? y : y - 399) / 400;
+    uint32_t yoe = (uint32_t)(y - era * 400);
+    uint32_t doy = (153u * (uint32_t)(tm->month + (tm->month > 2 ? -3 : 9)) + 2u) / 5u + (uint32_t)tm->day - 1u;
+    uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    int32_t days = era * 146097 + (int32_t)doe - 719468;
+    if (days < 0) {
+        days = 0;
+    }
+    return (uint32_t)days * 86400u + (uint32_t)tm->hour * 3600u + (uint32_t)tm->min * 60u + (uint32_t)tm->sec;
+}
+
+static void edit_rtc_dialog(bool is_hires)
+{
+    struct manager_rtc_tm tm;
+    manager_epoch_to_tm(n64cart_rtc_get(), &tm);
+    if (tm.year < 2000) {
+        tm.year = 2000;
+    } else if (tm.year > 2099) {
+        tm.year = 2099;
+    }
+
+    int field = 0; /* 0=Y, 1=M, 2=D, 3=h, 4=m, 5=s */
+    int delay_cnt = 0;
+
+    while (1) {
+        display_context_t disp = display_get();
+        if (bg_img) {
+            graphics_draw_sprite(disp, 0, 0, bg_img);
+        } else {
+            graphics_fill_screen(disp, 0);
+        }
+
+        graphics_draw_box(disp, 16 * scr_scale, 76 * scr_scale, (320 - 32) * scr_scale, 90 * scr_scale, 0x000000c0);
+        graphics_draw_box(disp, 20 * scr_scale, 80 * scr_scale, (320 - 40) * scr_scale, 82 * scr_scale, 0x333333c0);
+        graphics_set_color(0xeeeeee00, 0x00000000);
+
+        static const char *title = "Set RTC Date & Time";
+        static const char *help1 = "[LEFT/RIGHT]-Field [UP/DOWN]-Change";
+        static const char *help2 = "[A]-Save   [B]-Cancel";
+
+        char dt_line[48];
+        switch (field) {
+        case 0:
+            snprintf(dt_line, sizeof(dt_line), "[%04d]-%02d-%02d  %02d:%02d:%02d",
+                     tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            break;
+        case 1:
+            snprintf(dt_line, sizeof(dt_line), "%04d-[%02d]-%02d  %02d:%02d:%02d",
+                     tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            break;
+        case 2:
+            snprintf(dt_line, sizeof(dt_line), "%04d-%02d-[%02d]  %02d:%02d:%02d",
+                     tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            break;
+        case 3:
+            snprintf(dt_line, sizeof(dt_line), "%04d-%02d-%02d  [%02d]:%02d:%02d",
+                     tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            break;
+        case 4:
+            snprintf(dt_line, sizeof(dt_line), "%04d-%02d-%02d  %02d:[%02d]:%02d",
+                     tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            break;
+        default:
+            snprintf(dt_line, sizeof(dt_line), "%04d-%02d-%02d  %02d:%02d:[%02d]",
+                     tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            break;
+        }
+
+        graphics_draw_text(disp, valign(title), 88 * scr_scale, title);
+        graphics_draw_text(disp, valign(dt_line), 110 * scr_scale, dt_line);
+        graphics_draw_text(disp, valign(help1), 132 * scr_scale, help1);
+        graphics_draw_text(disp, valign(help2), 146 * scr_scale, help2);
+        display_show(disp);
+
+        joypad_poll();
+        joypad_buttons_t p = joypad_get_buttons_pressed(JOYPAD_PORT_1);
+        joypad_buttons_t h = joypad_get_buttons_held(JOYPAD_PORT_1);
+
+        if (delay_cnt > 0) {
+            delay_cnt--;
+        }
+
+        if (p.b) {
+            break;
+        }
+        if (p.a || p.start) {
+            n64cart_rtc_set(manager_tm_to_epoch(&tm));
+            break;
+        }
+        if (p.d_left) {
+            field = (field + 5) % 6;
+        } else if (p.d_right) {
+            field = (field + 1) % 6;
+        } else if (p.d_up || (h.d_up && !delay_cnt)) {
+            delay_cnt = KEYS_DELAY * (is_hires ? 1 : 4);
+            switch (field) {
+            case 0:
+                tm.year = (tm.year >= 2099) ? 2000 : (tm.year + 1);
+                break;
+            case 1:
+                tm.month = (tm.month >= 12) ? 1 : (tm.month + 1);
+                break;
+            case 2: {
+                int maxd = manager_rtc_days_in_month(tm.year, tm.month);
+                tm.day = (tm.day >= maxd) ? 1 : (tm.day + 1);
+                break;
+            }
+            case 3:
+                tm.hour = (tm.hour >= 23) ? 0 : (tm.hour + 1);
+                break;
+            case 4:
+                tm.min = (tm.min >= 59) ? 0 : (tm.min + 1);
+                break;
+            case 5:
+                tm.sec = (tm.sec >= 59) ? 0 : (tm.sec + 1);
+                break;
+            }
+            int maxd = manager_rtc_days_in_month(tm.year, tm.month);
+            if (tm.day > maxd) {
+                tm.day = maxd;
+            }
+        } else if (p.d_down || (h.d_down && !delay_cnt)) {
+            delay_cnt = KEYS_DELAY * (is_hires ? 1 : 4);
+            switch (field) {
+            case 0:
+                tm.year = (tm.year <= 2000) ? 2099 : (tm.year - 1);
+                break;
+            case 1:
+                tm.month = (tm.month <= 1) ? 12 : (tm.month - 1);
+                break;
+            case 2: {
+                int maxd = manager_rtc_days_in_month(tm.year, tm.month);
+                tm.day = (tm.day <= 1) ? maxd : (tm.day - 1);
+                break;
+            }
+            case 3:
+                tm.hour = (tm.hour <= 0) ? 23 : (tm.hour - 1);
+                break;
+            case 4:
+                tm.min = (tm.min <= 0) ? 59 : (tm.min - 1);
+                break;
+            case 5:
+                tm.sec = (tm.sec <= 0) ? 59 : (tm.sec - 1);
+                break;
+            }
+            int maxd = manager_rtc_days_in_month(tm.year, tm.month);
+            if (tm.day > maxd) {
+                tm.day = maxd;
+            }
+        }
+    }
+}
+
 int main(void)
 {
     syslog(LOG_INFO, "N64cart manager fw v%d.%d (" GIT_HASH ") by pdaXrom!", FIRMWARE_VERSION / 256,
@@ -1401,9 +1605,9 @@ int main(void)
     static char txt_rom_info[128];
     static const char *txt_menu_info_1 = "[UP]/[DOWN]-Select, [L]/[R]-Page";
 #ifdef NO_FILE_DELETION
-    static const char *txt_menu_info_2 = "[A]-Run";
+    static const char *txt_menu_info_2 = "[A]-Run [C-U]-Save [C-R]-RTC";
 #else
-    static const char *txt_menu_info_2 = "[A]-Run, [C-L]-Delete";
+    static const char *txt_menu_info_2 = "[A]-Run [C-U]-Save [C-R]-RTC [C-L]-Del";
 #endif
 
     if (used_flash_chip) {
@@ -1415,6 +1619,7 @@ int main(void)
 
     static const char *tv_type_str[] = { "PAL", "NTSC", "M-PAL" };
     static char txt_tv_type_msg[64];
+    static char txt_rtc_time[48];
 
     static display_context_t disp = 0;
 
@@ -1676,6 +1881,13 @@ int main(void)
         snprintf(txt_tv_type_msg, sizeof(txt_tv_type_msg), "%s mode, default %s save",
                  tv_type_str[get_tv_type()], default_save_names[default_save_idx]);
 
+        {
+            struct manager_rtc_tm rtc_tm;
+            manager_epoch_to_tm(n64cart_rtc_get(), &rtc_tm);
+            snprintf(txt_rtc_time, sizeof(txt_rtc_time), "RTC: %04d-%02d-%02d %02d:%02d:%02d",
+                     rtc_tm.year, rtc_tm.month, rtc_tm.day, rtc_tm.hour, rtc_tm.min, rtc_tm.sec);
+        }
+
         /* Text */
         graphics_draw_text(disp, valign(txt_title_1), 10 * scr_scale, txt_title_1);
         graphics_draw_text(disp, valign(txt_title_2), 20 * scr_scale, txt_title_2);
@@ -1684,6 +1896,7 @@ int main(void)
         graphics_draw_text(disp, valign(txt_rom_info), 40 * scr_scale, txt_rom_info);
         graphics_draw_text(disp, valign(txt_romfs_free), 50 * scr_scale, txt_romfs_free);
         graphics_draw_text(disp, valign(txt_current_path), 60 * scr_scale, txt_current_path);
+        graphics_draw_text(disp, valign(txt_rtc_time), 70 * scr_scale, txt_rtc_time);
 
         graphics_draw_text(disp, valign(txt_menu_info_1), 90 * scr_scale, txt_menu_info_1);
         graphics_draw_text(disp, valign(txt_menu_info_2), 100 * scr_scale, txt_menu_info_2);
@@ -1776,6 +1989,10 @@ int main(void)
             continue;
         } else if (pressed.c_up) {
             default_save_idx = (default_save_idx + 1) % (int)(sizeof(default_save_types) / sizeof(default_save_types[0]));
+        } else if (pressed.c_right) {
+            display_show(disp);
+            edit_rtc_dialog(is_hires);
+            continue;
         }
 #ifndef NO_FILE_DELETION
         else if (pressed.c_left) {

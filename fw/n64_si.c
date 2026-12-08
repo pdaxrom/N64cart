@@ -8,11 +8,12 @@
 #include "main.h"
 #include "n64.h"
 #include "n64_pi.h"
+#include "n64_rtc.h"
 #include "pico/stdlib.h"
 
 static int si_pulse_counter;
 static int si_out_pulses;
-static unsigned char si_data_bits[324];
+static unsigned char si_data_bits[360];
 static unsigned char si_data_byte[16];
 
 static void cic_dclk_callback(void)
@@ -48,6 +49,9 @@ static void cic_dclk_callback(void)
             }
         } else {
             if (!skip_pulse) {
+                if (si_pulse_counter >= (int)sizeof(si_data_bits)) {
+                    si_pulse_counter = 0;
+                }
                 si_data_bits[si_pulse_counter++] = gpio_get(N64_SI_DATA) ? 1 : 0;
                 if (si_pulse_counter % 4 == 1 && si_data_bits[si_pulse_counter - 1] == 1) {
                     if (si_pulse_counter > 1) {
@@ -86,6 +90,19 @@ static void cic_dclk_callback(void)
                                 } else if (si_data_byte[0] == 0x05) {
                                     memmove(&si_eeprom[si_data_byte[1] << 3], &si_data_byte[2], 8);
                                     si_data_byte[0] = 0x00;
+                                    byte_counter = 1;
+                                } else if (si_data_byte[0] == 0x06) {
+                                    si_data_byte[0] = 0x00;
+                                    si_data_byte[1] = 0x10;
+                                    si_data_byte[2] = n64_rtc_get_status();
+                                    byte_counter = 3;
+                                } else if (si_data_byte[0] == 0x07 && byte_counter >= 2) {
+                                    n64_rtc_read_block(si_data_byte[1], &si_data_byte[0]);
+                                    si_data_byte[8] = n64_rtc_get_status();
+                                    byte_counter = 9;
+                                } else if (si_data_byte[0] == 0x08 && byte_counter >= 10) {
+                                    n64_rtc_write_block(si_data_byte[1], &si_data_byte[2]);
+                                    si_data_byte[0] = n64_rtc_get_status();
                                     byte_counter = 1;
                                 } else {
                                     goto cmd_error;

@@ -122,7 +122,7 @@ bool UsbTransport::ensureConnected(QString *errorString)
     return connectDevice(errorString);
 }
 
-bool UsbTransport::sendCommand(uint16_t type, ack_header *ack, QString *errorString)
+bool UsbTransport::sendCommand(uint16_t type, ack_header *ack, QString *errorString, uint32_t arg)
 {
     if (!ensureConnected(errorString)) {
         return false;
@@ -130,7 +130,7 @@ bool UsbTransport::sendCommand(uint16_t type, ack_header *ack, QString *errorStr
 
     req_header req = {};
     req.type = type;
-    req.offset = 0;
+    req.offset = arg;
 
     int actual = 0;
     int ret = bulkTransfer(kOutEndpoint, reinterpret_cast<unsigned char *>(&req), sizeof(req), &actual, 5000);

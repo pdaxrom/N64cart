@@ -13,6 +13,7 @@
 #include "../../utils/utils2.h"
 #include "../main.h"
 #include "../n64.h"
+#include "../n64_rtc.h"
 #include "../romfs/romfs.h"
 #include "flashrom.h"
 #include "hardware/flash.h"
@@ -721,6 +722,23 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
             ackn.info.start = get_romfs_start_offset();
             ackn.info.size = flash_chip->rom_size * 1024 * 1024;
             ackn.info.vers = FIRMWARE_VERSION;
+            usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
+            return;
+        } else if (req->type == CART_SET_RTC) {
+            n64_rtc_set_epoch(req->offset);
+            ackn.type = ACK_NOERROR;
+            ackn.info.start = n64_rtc_get_epoch();
+            ackn.info.size = n64_rtc_get_status();
+            ackn.info.vers = FIRMWARE_VERSION;
+            current_req = 0;
+            usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
+            return;
+        } else if (req->type == CART_GET_RTC) {
+            ackn.type = ACK_NOERROR;
+            ackn.info.start = n64_rtc_get_epoch();
+            ackn.info.size = n64_rtc_get_status();
+            ackn.info.vers = FIRMWARE_VERSION;
+            current_req = 0;
             usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
             return;
         } else if (req->type == FLASH_SPI_MODE || req->type == FLASH_QUAD_MODE || req->type == BOOTLOADER_MODE

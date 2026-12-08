@@ -1,6 +1,7 @@
 #include "romfsdevice.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -84,6 +85,8 @@ bool RomfsDevice::connectUsb()
         return false;
     }
 
+    syncRtc();
+
     emit connectionStateChanged(true);
     return true;
 }
@@ -108,7 +111,31 @@ bool RomfsDevice::connectRemote(const QHostAddress &address, quint16 port)
         return false;
     }
 
+    syncRtc();
+
     emit connectionStateChanged(true);
+    return true;
+}
+
+bool RomfsDevice::syncRtc(QString *errorString)
+{
+    if (!transport_) {
+        if (errorString) {
+            *errorString = QStringLiteral("Device is not connected");
+        }
+        return false;
+    }
+
+    const QDateTime now = QDateTime::currentDateTime();
+    const uint32_t localEpoch = static_cast<uint32_t>(now.toSecsSinceEpoch() + now.offsetFromUtc());
+    ack_header ack = {};
+    QString err;
+    if (!transport_->sendCommand(CART_SET_RTC, &ack, &err, localEpoch)) {
+        if (errorString) {
+            *errorString = err;
+        }
+        return false;
+    }
     return true;
 }
 
@@ -528,6 +555,8 @@ bool RomfsDevice::runRomfsOperation(const std::function<bool(QString *)> &operat
     if (!ensureTransport(errorString)) {
         return false;
     }
+
+    syncRtc();
 
     if (!enterSpiMode(errorString)) {
         return false;

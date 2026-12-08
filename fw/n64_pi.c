@@ -13,6 +13,7 @@
 #include "main.h"
 #include "n64.h"
 #include "n64_pi.pio.h"
+#include "n64_rtc.h"
 #include "pico/multicore.h"
 #include "pico/stdio.h"
 #include "pico/stdlib.h"
@@ -412,6 +413,35 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
 #else
                 usb64_ctrl_reg = ctrl_reg;
 #endif
+            } else {
+                break;
+            }
+        } while (true);
+    } else if (last_addr == 0x1fd01024) {
+        uint32_t rtc_val = n64_rtc_get_epoch();
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = rtc_val >> 16;
+            } else if (addr & 1) {
+                rtc_val = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = rtc_val & 0xffff;
+                rtc_val = n64_rtc_get_epoch();
+            } else if (addr & 1) {
+                rtc_val = (addr >> 16) | rtc_val;
+                n64_rtc_set_epoch(rtc_val);
             } else {
                 break;
             }

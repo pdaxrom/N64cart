@@ -23,6 +23,7 @@
 #include "romfs/romfs_flash.h"
 #include "usb/usbd.h"
 #include "n64_cic.h"
+#include "n64_rtc.h"
 #include "n64_si.h"
 #if defined(PICO_DEFAULT_LED_PIN) && (PICO_LED_WS2812 == 1)
 #include "rgb_led.h"
@@ -194,6 +195,7 @@ int main(void)
     show_sysinfo();
 #endif
 
+    n64_rtc_init();
     usbd_start();
 
     // disable XIP cache SRAM

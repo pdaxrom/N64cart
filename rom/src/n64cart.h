@@ -32,6 +32,7 @@
 #define N64CART_FW_SIZE		0x1fd01018
 
 #define N64CART_USBCFG		0x1fd01020
+#define N64CART_RTC		0x1fd01024
 
 #define N64CART_USB_IRQ		0x8000
 #define N64CART_USB_BSWAP32 0x0080
@@ -89,5 +90,8 @@ void n64cart_fram_mode(void);
 
 void n64cart_eeprom_16kbit(bool enable);
 bool n64cart_is_eeprom_16kbit(void);
+
+uint32_t n64cart_rtc_get(void);
+void n64cart_rtc_set(uint32_t epoch_sec);
 
 #endif

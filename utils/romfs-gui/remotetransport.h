@@ -17,7 +17,7 @@ public:
     bool connectDevice(QString *errorString = nullptr) override;
     void disconnectDevice() override;
 
-    bool sendCommand(uint16_t type, ack_header *ack, QString *errorString = nullptr) override;
+    bool sendCommand(uint16_t type, ack_header *ack, QString *errorString = nullptr, uint32_t arg = 0) override;
     bool eraseSector(uint32_t offset, QString *errorString = nullptr) override;
     bool writeSector(uint32_t offset, const uint8_t *buffer, QString *errorString = nullptr) override;
     bool readSector(uint32_t offset, uint8_t *buffer, uint32_t length, QString *errorString = nullptr) override;

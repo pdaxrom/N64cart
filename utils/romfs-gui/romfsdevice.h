@@ -52,6 +52,7 @@ public:
     quint64 freeSpace(QString *errorString = nullptr);
     bool reboot(QString *errorString = nullptr);
     bool bootloader(QString *errorString = nullptr);
+    bool syncRtc(QString *errorString = nullptr);
 
     QString lastError() const;
     const ack_header &cartInfo() const

@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
 #include <libdragon.h>
 
 #define PI_ROM_BASE       0x10000000u
@@ -627,6 +629,97 @@ static void test_eeprom(bool is_16k, bool verify_only)
            is_16k ? "16K" : "4K");
 }
 
+/* ---------------- Test 7: Joybus RTC (0x06/0x07/0x08) ---------------- */
+
+static void test_rtc(bool verify_only)
+{
+    rtc_source_t src = rtc_get_source();
+    printf("1) Probe RTC... source=%s\n",
+           src == RTC_SOURCE_JOYBUS ? "JOYBUS (OK)" : "NONE/SOFT");
+    if (src != RTC_SOURCE_JOYBUS) {
+        printf("  FAIL: Joybus RTC not detected!\n");
+        return;
+    }
+
+    (void)rtc_set_source(RTC_SOURCE_JOYBUS);
+    time_t t1 = time(NULL);
+    struct tm *tm1 = gmtime(&t1);
+    if (tm1) {
+        printf("   Current: %04d-%02d-%02d %02d:%02d:%02d (wday=%d)\n",
+               tm1->tm_year + 1900, tm1->tm_mon + 1, tm1->tm_mday,
+               tm1->tm_hour, tm1->tm_min, tm1->tm_sec, tm1->tm_wday);
+    }
+
+    printf("2) Tick test (2s)... ");
+    console_render();
+    wait_ms(2100);
+    (void)rtc_set_source(RTC_SOURCE_JOYBUS);
+    time_t t2 = time(NULL);
+    int delta = (int)(t2 - t1);
+    if (delta < 1 || delta > 3) {
+        printf("FAIL (delta=%d s)\n", delta);
+        return;
+    }
+    printf("OK (+%d s)\n", delta);
+
+    if (verify_only) {
+        printf("\nRTC VERIFY PASSED!\n");
+        return;
+    }
+
+    printf("3) Write + Feb 28->Mar 1 rollover... ");
+    console_render();
+    time_t orig = time(NULL);
+    uint64_t t_start = get_ticks();
+
+    /* 2026-02-28 23:59:59 UTC/local */
+    const time_t test_ts = (time_t)1772323199;
+    struct timeval tv = { .tv_sec = test_ts, .tv_usec = 0 };
+    if (settimeofday(&tv, NULL) != 0) {
+        printf("FAIL settimeofday\n");
+        return;
+    }
+
+    wait_ms(1300);
+    (void)rtc_set_source(RTC_SOURCE_JOYBUS);
+    time_t after = time(NULL);
+    struct tm *tma = gmtime(&after);
+    bool rollover_ok = tma && (tma->tm_year + 1900 == 2026) && (tma->tm_mon + 1 == 3) &&
+                       (tma->tm_mday == 1) && (tma->tm_hour == 0) && (tma->tm_min == 0) &&
+                       (tma->tm_sec <= 2);
+
+    /* Restore original clock before reporting */
+    uint32_t elapsed_ms = (uint32_t)TICKS_TO_MS(get_ticks() - t_start);
+    tv.tv_sec = orig + (time_t)((elapsed_ms + 500u) / 1000u);
+    tv.tv_usec = 0;
+    (void)settimeofday(&tv, NULL);
+
+    if (!rollover_ok) {
+        if (tma) {
+            printf("FAIL got %04d-%02d-%02d %02d:%02d:%02d\n",
+                   tma->tm_year + 1900, tma->tm_mon + 1, tma->tm_mday,
+                   tma->tm_hour, tma->tm_min, tma->tm_sec);
+        } else {
+            printf("FAIL gmtime\n");
+        }
+        return;
+    }
+    printf("OK (2026-03-01 00:00:%02d)\n", tma->tm_sec);
+
+    printf("4) Clock restored... ");
+    (void)rtc_set_source(RTC_SOURCE_JOYBUS);
+    time_t restored = time(NULL);
+    struct tm *tmr = gmtime(&restored);
+    if (tmr) {
+        printf("OK (%04d-%02d-%02d %02d:%02d:%02d)\n",
+               tmr->tm_year + 1900, tmr->tm_mon + 1, tmr->tm_mday,
+               tmr->tm_hour, tmr->tm_min, tmr->tm_sec);
+    } else {
+        printf("OK\n");
+    }
+    printf("\nALL RTC TESTS PASSED!\n");
+}
+
 /* ---------------- Interactive Menu ---------------- */
 
 static const char *const menu_items[] = {
@@ -636,11 +729,12 @@ static const char *const menu_items[] = {
     "4. FlashRAM     (128 KB, MX29L1100)",
     "5. EEPROM 4Kbit (512 B)",
     "6. EEPROM 16Kbit (2048 B)",
+    "7. RTC          (Joybus 0x06/0x07/0x08)",
 };
 
 #define MENU_COUNT ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 
-static void draw_menu(int sel, eeprom_type_t eep_type, bool fram_present, uint32_t id0, uint32_t id1)
+static void draw_menu(int sel, eeprom_type_t eep_type, bool fram_present, uint32_t id0, uint32_t id1, bool rtc_ok)
 {
     console_clear();
     printf("N64cart Save Test Suite\n");
@@ -649,9 +743,22 @@ static void draw_menu(int sel, eeprom_type_t eep_type, bool fram_present, uint32
            eep_type == EEPROM_16K ? "16Kbit (2048 B)" :
            (eep_type == EEPROM_4K ? "4Kbit (512 B)" : "NONE"));
     if (fram_present) {
-        printf("Detected FlashRAM: YES (%08" PRIX32 " %08" PRIX32 ")\n\n", id0, id1);
+        printf("Detected FlashRAM: YES (%08" PRIX32 " %08" PRIX32 ")\n", id0, id1);
     } else {
-        printf("Detected FlashRAM: NO (SRAM mode)\n\n");
+        printf("Detected FlashRAM: NO (SRAM mode)\n");
+    }
+    if (rtc_ok) {
+        time_t now = time(NULL);
+        struct tm *tm = gmtime(&now);
+        if (tm) {
+            printf("Detected RTC     : YES (%04d-%02d-%02d %02d:%02d:%02d)\n\n",
+                   tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                   tm->tm_hour, tm->tm_min, tm->tm_sec);
+        } else {
+            printf("Detected RTC     : YES\n\n");
+        }
+    } else {
+        printf("Detected RTC     : NO\n\n");
     }
 
     for (int i = 0; i < MENU_COUNT; i++) {
@@ -690,6 +797,9 @@ static void run_selected(int sel, bool verify_only)
     case 5:
         test_eeprom(true, verify_only);
         break;
+    case 6:
+        test_rtc(verify_only);
+        break;
     }
 
     printf("\nPress [A] or [B] to return to menu...\n");
@@ -713,6 +823,7 @@ int main(void)
     joypad_init();
 
     eeprom_type_t eep_type = eeprom_present();
+    bool rtc_ok = rtc_init() && (rtc_get_source() == RTC_SOURCE_JOYBUS);
 
     /* Non-destructive FlashRAM detection (does not erase/program anything) */
     fram_setup_dom2();
@@ -725,7 +836,7 @@ int main(void)
     }
 
     int sel = fram_present ? 3 : ((eep_type == EEPROM_16K) ? 5 : ((eep_type == EEPROM_4K) ? 4 : 0));
-    draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma);
+    draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma, rtc_ok);
 
     for (;;) {
         joypad_poll();
@@ -733,16 +844,16 @@ int main(void)
 
         if (p.d_up) {
             sel = (sel + MENU_COUNT - 1) % MENU_COUNT;
-            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma);
+            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma, rtc_ok);
         } else if (p.d_down) {
             sel = (sel + 1) % MENU_COUNT;
-            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma);
+            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma, rtc_ok);
         } else if (p.a) {
             run_selected(sel, false);
-            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma);
+            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma, rtc_ok);
         } else if (p.b) {
             run_selected(sel, true);
-            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma);
+            draw_menu(sel, eep_type, fram_present, id0_dma, id1_dma, rtc_ok);
         }
 
         wait_ms(16);

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #if defined(__APPLE__) || defined(__linux__) || defined(sgi)
 #include <alloca.h>
 #endif
@@ -292,7 +293,7 @@ bool romfs_flash_sector_read(uint32_t offset, uint8_t *buffer, uint32_t need)
     return true;
 }
 
-static bool send_usb_cmd(uint16_t type, struct ack_header *ack)
+static bool send_usb_cmd_arg(uint16_t type, uint32_t arg, struct ack_header *ack)
 {
     struct ack_header romfs_ack;
 
@@ -305,6 +306,7 @@ static bool send_usb_cmd(uint16_t type, struct ack_header *ack)
 
     cmd.c = htons(USB_CMD);
     cmd.romfs_req.type = htons(type);
+    cmd.romfs_req.offset = htonl(arg);
 
     if (tcp_write_all(server, &cmd, sizeof(cmd)) != sizeof(cmd)) {
         fprintf(stderr, "Command header error transfer\n");
@@ -326,6 +328,7 @@ static bool send_usb_cmd(uint16_t type, struct ack_header *ack)
     int actual;
     struct req_header romfs_req;
     romfs_req.type = type;
+    romfs_req.offset = arg;
 
     bulk_transfer(dev_handle, 0x01, (void *)&romfs_req, sizeof(romfs_req), &actual, 5000);
     if (actual != sizeof(romfs_req)) {
@@ -340,6 +343,60 @@ static bool send_usb_cmd(uint16_t type, struct ack_header *ack)
     }
 #endif
     return true;
+}
+
+static bool send_usb_cmd(uint16_t type, struct ack_header *ack)
+{
+    return send_usb_cmd_arg(type, 0, ack);
+}
+
+static uint32_t host_local_epoch(void)
+{
+    time_t now = time(NULL);
+    struct tm *lt = localtime(&now);
+    if (!lt) {
+        return (uint32_t)now;
+    }
+
+    int32_t y = lt->tm_year + 1900;
+    int32_t m = lt->tm_mon + 1;
+    int32_t d = lt->tm_mday;
+    int32_t y2 = y - (m <= 2 ? 1 : 0);
+    int32_t era = (y2 >= 0 ? y2 : y2 - 399) / 400;
+    uint32_t yoe = (uint32_t)(y2 - era * 400);
+    uint32_t doy = (153u * (uint32_t)(m + (m > 2 ? -3 : 9)) + 2u) / 5u + (uint32_t)d - 1u;
+    uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    int32_t days = era * 146097 + (int32_t)doe - 719468;
+    if (days < 0) {
+        days = 0;
+    }
+    return (uint32_t)days * 86400u + (uint32_t)lt->tm_hour * 3600u + (uint32_t)lt->tm_min * 60u + (uint32_t)lt->tm_sec;
+}
+
+static void format_local_epoch(uint32_t epoch, char *buf, size_t bufsize)
+{
+    uint32_t days = epoch / 86400u;
+    uint32_t rem = epoch - days * 86400u;
+    uint32_t hour = rem / 3600u;
+    rem -= hour * 3600u;
+    uint32_t min = rem / 60u;
+    uint32_t sec = rem - min * 60u;
+
+    int32_t z = (int32_t)days + 719468;
+    int32_t era = (z >= 0 ? z : z - 146096) / 146097;
+    uint32_t doe = (uint32_t)(z - era * 146097);
+    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    int32_t y = (int32_t)yoe + era * 400;
+    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    uint32_t mp = (5u * doy + 2u) / 153u;
+    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
+    uint32_t m = mp + (mp < 10u ? 3u : (uint32_t)-9);
+    if (m <= 2u) {
+        y++;
+    }
+
+    snprintf(buf, bufsize, "%04d-%02u-%02u %02u:%02u:%02u", (int)y, (unsigned)m, (unsigned)d,
+             (unsigned)hour, (unsigned)min, (unsigned)sec);
 }
 
 static const char *find_filename(const char *path)
@@ -385,6 +442,7 @@ static void usage(void)
     fprintf(stderr, "%s push [--fix-rom][--fix-pi-bus-speed[=12..FF]] <local filename>[ <remote path>]\n", str);
     fprintf(stderr, "%s pull <remote path>[ <local filename>]\n", str);
     fprintf(stderr, "%s free\n", str);
+    fprintf(stderr, "%s rtc [sync|get]\n", str);
 }
 
 int main(int argc, char *argv[])
@@ -449,7 +507,32 @@ int main(int argc, char *argv[])
             if (send_usb_cmd(CART_REBOOT, NULL)) {
                 retval = 0;
             }
+        } else if (!strcmp(argv[1], "rtc")) {
+            struct ack_header rtc_ack;
+            char dt_buf[32];
+            if (argc > 2 && !strcmp(argv[2], "get")) {
+                if (send_usb_cmd(CART_GET_RTC, &rtc_ack) && rtc_ack.type == ACK_NOERROR) {
+                    format_local_epoch(rtc_ack.info.start, dt_buf, sizeof(dt_buf));
+                    printf("Cart RTC          : %s\n", dt_buf);
+                    retval = 0;
+                } else {
+                    fprintf(stderr, "RTC command not supported by firmware\n");
+                }
+            } else {
+                uint32_t ts = host_local_epoch();
+                if (send_usb_cmd_arg(CART_SET_RTC, ts, &rtc_ack) && rtc_ack.type == ACK_NOERROR) {
+                    format_local_epoch(rtc_ack.info.start, dt_buf, sizeof(dt_buf));
+                    printf("RTC synced        : %s\n", dt_buf);
+                    retval = 0;
+                } else {
+                    fprintf(stderr, "RTC sync failed or not supported by firmware\n");
+                }
+            }
         } else {
+            /* Best-effort RTC auto-sync on every ROMFS command (ignored on older firmware) */
+            struct ack_header rtc_ack;
+            (void)send_usb_cmd_arg(CART_SET_RTC, host_local_epoch(), &rtc_ack);
+
             if (!send_usb_cmd(FLASH_SPI_MODE, NULL)) {
                 fprintf(stderr, "cannot switch flash to spi mode, error!\n");
                 goto err_io;

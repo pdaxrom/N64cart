@@ -106,7 +106,7 @@ bool RemoteTransport::readAll(void *data, size_t length, QString *errorString)
     return true;
 }
 
-bool RemoteTransport::sendCommand(uint16_t type, ack_header *ack, QString *errorString)
+bool RemoteTransport::sendCommand(uint16_t type, ack_header *ack, QString *errorString, uint32_t arg)
 {
     if (!connectDevice(errorString)) {
         return false;
@@ -115,7 +115,7 @@ bool RemoteTransport::sendCommand(uint16_t type, ack_header *ack, QString *error
     CommandPacket packet;
     packet.command = qToBigEndian<uint16_t>(USB_CMD);
     packet.header.type = qToBigEndian<uint16_t>(type);
-    packet.header.offset = 0;
+    packet.header.offset = qToBigEndian<uint32_t>(arg);
 
     if (!writeAll(&packet, sizeof(CommandPacket), errorString)) {
         return false;

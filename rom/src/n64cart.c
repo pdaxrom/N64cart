@@ -261,3 +261,13 @@ bool n64cart_is_eeprom_16kbit(void)
 {
     return io_read(N64CART_SYS_CTRL) & N64CART_EEPROM_16KBIT;
 }
+
+uint32_t n64cart_rtc_get(void)
+{
+    return pi_io_read(N64CART_RTC);
+}
+
+void n64cart_rtc_set(uint32_t epoch_sec)
+{
+    pi_io_write(N64CART_RTC, epoch_sec);
+}
