@@ -244,7 +244,7 @@ make -j
 `n64cart-manager` (v2) runs on the N64 and provides an on-console interface for managing files and launching ROMs stored in ROMFS:
 
 - **File & folder browser** with long-filename marquee scrolling, file info, folder creation, renaming, and deletion
-- **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback) and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
+- **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback), per-ROM overrides (`Start` -> `ROM Options...`) for **Save Type** and **TV Mode** (`Auto` / `NTSC` / `PAL` / `M-PAL`), and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
 - **Controller Pak manager (`.mpk`)** accessible from the context menu (`Start` -> `Controller Pak...`) or by opening any `.mpk` file: live Controller Pak detection on Ports 1–4, note listing, backup to `/saves/*.mpk`, verified restore from `.mpk`, filesystem check/repair (`fsck`), and format
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
 - **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
@@ -310,6 +310,7 @@ Key|Values|Description
 `screensaver_mode`|`signal_off`, `black`|`signal_off` disables VI sync so monitors/TVs enter standby; `black` blanks the frame while keeping video sync (default: `signal_off`)
 `protect_files`|`0`, `1`|When `1`, disables creating, renaming, and deleting files/folders and menu config changes (default: `0`)
 `settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; when set, `/n64cart.cfg` is hidden in the on-console browser, while remaining accessible from a PC over USB to view or clear the PIN if forgotten (default: empty)
+`rom_opt`|`<path>\|<save>\|<tv>`|Optional per-ROM override lines (repeatable, up to 32 entries) setting Save Type (`auto`, `none`, `sram256k`, `sram768k`, `sram1m`, `fram1m`, `eep4k`, `eep16k`) and TV Mode (`auto`, `ntsc`, `pal`, `mpal`) for a specific ROM path
 
 ## Cartridge utility
 

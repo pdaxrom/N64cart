@@ -347,6 +347,9 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
     int rom_detected = 0;
     bool adv = false;
 
+    rom_opt_t rom_opt;
+    bool has_rom_opt = config_get_rom_opt(addon_path ? addon_path : api_path, &rom_opt);
+
     if (addon_path) {
         char addon_api[ROMFS_MGR_PATH_MAX];
         romfs_mgr_build_api_path(addon_path, addon_api, sizeof(addon_api));
@@ -398,6 +401,13 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
             if (tmp) {
                 *tmp = '\0';
             }
+        }
+        if (has_rom_opt && rom_opt.save_type != CONFIG_ROM_SAVE_AUTO) {
+            save_type = rom_opt.save_type;
+            rom_detected = 1;
+            adv = false;
+            syslog(LOG_INFO, "Per-ROM save override for %s: %d (%s)",
+                   api_path, save_type, config_save_code_label(save_type));
         }
     }
 
@@ -564,7 +574,25 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         }
     }
 
-    OS_INFO->tv_type = get_tv_type();
+    uint32_t boot_tv_type = (uint32_t)get_tv_type();
+    if (has_rom_opt) {
+        switch ((config_tv_mode_t)rom_opt.tv_mode) {
+        case CONFIG_TV_NTSC:
+            boot_tv_type = TV_NTSC;
+            break;
+        case CONFIG_TV_PAL:
+            boot_tv_type = TV_PAL;
+            break;
+        case CONFIG_TV_MPAL:
+            boot_tv_type = TV_MPAL;
+            break;
+        default:
+            break;
+        }
+    }
+
+    set_force_tv(0);
+    OS_INFO->tv_type = boot_tv_type;
     OS_INFO->reset_type = RESET_COLD;
     OS_INFO->mem_size = get_memory_size();
 
@@ -655,6 +683,7 @@ bool rom_loader_reboot_manager(void)
     io_write(N64CART_RMRAM + N64CART_RMRAM_FLAGS_OFF, N64CART_SKIP_AUTOBOOT_MAGIC);
     n64cart_sram_lock();
 
+    set_force_tv(0);
     OS_INFO->tv_type = get_tv_type();
     OS_INFO->reset_type = RESET_COLD;
     OS_INFO->mem_size = get_memory_size();

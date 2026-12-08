@@ -19,6 +19,7 @@
 #include "core/rtc_util.h"
 #include "screens/screen_browser.h"
 #include "screens/screen_cpak.h"
+#include "screens/screen_rom_opts.h"
 #include "screens/screen_settings.h"
 #include "screens/screen_viewer.h"
 #include "ui/ui_core.h"
@@ -103,6 +104,7 @@ static void show_file_info(const file_entry_t *e)
     char line_size[64];
     char line_extra1[64] = { 0 };
     char line_extra2[64] = { 0 };
+    char line_extra3[64] = { 0 };
 
     const char *kind_str = "File";
     switch (e->kind) {
@@ -125,7 +127,7 @@ static void show_file_info(const file_entry_t *e)
         snprintf(line_size, sizeof(line_size), "Size: %s (%lu B)", size_str, (unsigned long)e->size);
     }
 
-    const char *lines[6];
+    const char *lines[7];
     int count = 0;
     lines[count++] = line_name;
     lines[count++] = line_path;
@@ -134,6 +136,8 @@ static void show_file_info(const file_entry_t *e)
 
     if (e->kind == FILE_KIND_N64_ROM) {
         rom_info_t ri;
+        rom_opt_t ro;
+        bool has_opt = config_get_rom_opt(e->path, &ro);
         if (rom_loader_inspect(e->path, &ri)) {
             const char *fmt_str = "Invalid header!";
             switch (ri.format) {
@@ -146,17 +150,28 @@ static void show_file_info(const file_entry_t *e)
             lines[count++] = line_extra1;
 
             if (ri.format == ROM_FORMAT_Z64) {
-                const char *save_str = ri.detected
-                                       ? rom_db_save_name(ri.save_type)
-                                       : "Unknown (Default)";
+                char save_desc[32];
+                if (has_opt && ro.save_type != CONFIG_ROM_SAVE_AUTO) {
+                    snprintf(save_desc, sizeof(save_desc), "%s (Custom)",
+                             config_save_code_label(ro.save_type));
+                } else {
+                    romfs_mgr_safe_copy(save_desc, sizeof(save_desc),
+                                        ri.detected ? rom_db_save_name(ri.save_type)
+                                                    : "Unknown (Default)");
+                }
                 if (ri.game_id[0] != '\0') {
                     snprintf(line_extra2, sizeof(line_extra2), "ID:%s r%u  %s",
-                             ri.game_id, (unsigned)ri.revision, save_str);
+                             ri.game_id, (unsigned)ri.revision, save_desc);
                 } else {
-                    snprintf(line_extra2, sizeof(line_extra2), "Save: %s", save_str);
+                    snprintf(line_extra2, sizeof(line_extra2), "Save: %s", save_desc);
                 }
                 lines[count++] = line_extra2;
             }
+        }
+        if (has_opt && ro.tv_mode != CONFIG_TV_AUTO) {
+            snprintf(line_extra3, sizeof(line_extra3), "TV Mode: %s (Custom)",
+                     config_tv_mode_label((config_tv_mode_t)ro.tv_mode));
+            lines[count++] = line_extra3;
         }
     } else if (e->kind == FILE_KIND_MPK) {
         if (e->size >= 32768u && (e->size % 32768u) == 0) {
@@ -285,6 +300,7 @@ static void save_config_with_status(void)
 
 enum {
     ACT_OPEN = 1,
+    ACT_ROM_OPTS,
     ACT_VIEW_TEXT,
     ACT_RESTORE_MPK,
     ACT_SET_BG,
@@ -330,6 +346,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
             labels[count] = "Run ROM";
             actions[count++] = ACT_OPEN;
             if (!locked) {
+                if (e->kind == FILE_KIND_N64_ROM) {
+                    labels[count] = "ROM Options...";
+                    actions[count++] = ACT_ROM_OPTS;
+                }
                 if (strcmp(cfg->autoboot, e->path) == 0) {
                     labels[count] = "Clear Autoboot";
                     actions[count++] = ACT_CLEAR_AUTOBOOT;
@@ -375,6 +395,12 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
     switch (actions[pick]) {
     case ACT_OPEN:
         launch_selected_file(e, list);
+        break;
+
+    case ACT_ROM_OPTS:
+        if (screen_rom_opts_open(e->path)) {
+            launch_selected_file(e, list);
+        }
         break;
 
     case ACT_VIEW_TEXT:
@@ -431,6 +457,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
                 if (strcmp(cfg->background, old_path) == 0) {
                     config_set_background(new_api);
                 }
+                config_rename_rom_opt(old_path, new_api);
                 save_config_with_status();
                 ui_list_set_count(list, romfs_mgr_file_count());
             }
@@ -458,6 +485,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
                     config_set_background("");
                     bg_affected = true;
                 }
+                config_remove_rom_opt(old_path);
                 save_config_with_status();
                 if (bg_affected) {
                     ui_bg_reload();
@@ -547,7 +575,7 @@ static void show_controls_help(void)
         "{y}C-Left{w}     Hide/show UI (view wallpaper)\n"
         "\n"
         "# Context Menu (Start / C-Down)\n"
-        "{c}ROM files:{w} Run, Set/Clear Autoboot, File Info, Rename, Delete.\n"
+        "{c}ROM files:{w} Run, ROM Options (Save/TV), Autoboot, File Info, Rename, Delete.\n"
         "{y}MPK files:{w} Restore .mpk backup to Controller Pak.\n"
         "{g}Images:{w}    View Image, Set as Background, File Info, Rename, Delete.\n"
         "{c}Folders:{w}   Open, New Folder, Rename, Delete empty folder.\n"

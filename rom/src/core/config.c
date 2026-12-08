@@ -34,7 +34,10 @@ static const save_type_desc_t save_types[] = {
 
 static manager_config_t cfg;
 static bool cfg_dirty = false;
+static rom_opt_t rom_opts[CONFIG_ROM_OPTS_MAX];
+static int rom_opt_count = 0;
 static uint8_t cfg_io_buffer[ROMFS_FLASH_SECTOR];
+static char cfg_save_buffer[ROMFS_FLASH_SECTOR];
 
 int config_save_type_count(void)
 {
@@ -76,6 +79,75 @@ int config_save_type_from_key(const char *key)
         }
     }
     return -1;
+}
+
+const char *config_save_code_label(int save_code)
+{
+    if (save_code == CONFIG_ROM_SAVE_AUTO) {
+        return "Auto";
+    }
+    for (int i = 0; i < config_save_type_count(); i++) {
+        if ((int)save_types[i].code == save_code) {
+            return save_types[i].label;
+        }
+    }
+    return "Auto";
+}
+
+const char *config_save_code_key(int save_code)
+{
+    if (save_code == CONFIG_ROM_SAVE_AUTO) {
+        return "auto";
+    }
+    for (int i = 0; i < config_save_type_count(); i++) {
+        if ((int)save_types[i].code == save_code) {
+            return save_types[i].key;
+        }
+    }
+    return "auto";
+}
+
+int config_tv_mode_count(void)
+{
+    return 4;
+}
+
+const char *config_tv_mode_label(config_tv_mode_t mode)
+{
+    switch (mode) {
+    case CONFIG_TV_NTSC: return "NTSC";
+    case CONFIG_TV_PAL:  return "PAL";
+    case CONFIG_TV_MPAL: return "M-PAL";
+    default:             return "Auto";
+    }
+}
+
+const char *config_tv_mode_key(config_tv_mode_t mode)
+{
+    switch (mode) {
+    case CONFIG_TV_NTSC: return "ntsc";
+    case CONFIG_TV_PAL:  return "pal";
+    case CONFIG_TV_MPAL: return "mpal";
+    default:             return "auto";
+    }
+}
+
+config_tv_mode_t config_tv_mode_from_key(const char *key)
+{
+    if (!key) {
+        return CONFIG_TV_AUTO;
+    }
+    if (strcasecmp(key, "ntsc") == 0) {
+        return CONFIG_TV_NTSC;
+    }
+    if (strcasecmp(key, "pal") == 0) {
+        return CONFIG_TV_PAL;
+    }
+    if (strcasecmp(key, "mpal") == 0 || strcasecmp(key, "m-pal") == 0 ||
+            strcasecmp(key, "pal-m") == 0) {
+        return CONFIG_TV_MPAL;
+    }
+    return CONFIG_TV_AUTO;
 }
 
 static const char *res_to_key(config_res_t res)
@@ -303,6 +375,8 @@ void config_init_defaults(void)
     cfg.screensaver_mode = CONFIG_SS_SIGNAL_OFF;
     cfg.protect_files = false;
     cfg.settings_pin[0] = '\0';
+    memset(rom_opts, 0, sizeof(rom_opts));
+    rom_opt_count = 0;
     cfg_dirty = false;
 }
 
@@ -328,6 +402,94 @@ static bool is_valid_pin(const char *pin)
         }
     }
     return pin[CONFIG_PIN_LEN] == '\0';
+}
+
+static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_tv_mode_t tv_mode,
+                                    bool mark_dirty)
+{
+    if (!path || path[0] == '\0') {
+        return;
+    }
+
+    char norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(path, norm, sizeof(norm));
+
+    int found = -1;
+    for (int i = 0; i < rom_opt_count; i++) {
+        if (strcmp(rom_opts[i].path, norm) == 0) {
+            found = i;
+            break;
+        }
+    }
+
+    if (save_type == CONFIG_ROM_SAVE_AUTO && tv_mode == CONFIG_TV_AUTO) {
+        if (found >= 0) {
+            for (int i = found; i + 1 < rom_opt_count; i++) {
+                rom_opts[i] = rom_opts[i + 1];
+            }
+            rom_opt_count--;
+            if (mark_dirty) {
+                cfg_dirty = true;
+            }
+        }
+        return;
+    }
+
+    if (found >= 0) {
+        if (rom_opts[found].save_type != save_type || rom_opts[found].tv_mode != (uint8_t)tv_mode) {
+            rom_opts[found].save_type = save_type;
+            rom_opts[found].tv_mode = (uint8_t)tv_mode;
+            if (mark_dirty) {
+                cfg_dirty = true;
+            }
+        }
+        return;
+    }
+
+    if (rom_opt_count >= CONFIG_ROM_OPTS_MAX) {
+        return;
+    }
+
+    romfs_mgr_safe_copy(rom_opts[rom_opt_count].path, sizeof(rom_opts[rom_opt_count].path), norm);
+    rom_opts[rom_opt_count].save_type = save_type;
+    rom_opts[rom_opt_count].tv_mode = (uint8_t)tv_mode;
+    rom_opt_count++;
+    if (mark_dirty) {
+        cfg_dirty = true;
+    }
+}
+
+static void parse_rom_opt_val(char *val)
+{
+    char *sep2 = strrchr(val, '|');
+    if (!sep2) {
+        return;
+    }
+    *sep2 = '\0';
+    char *sep1 = strrchr(val, '|');
+    if (!sep1) {
+        return;
+    }
+    *sep1 = '\0';
+
+    char *path_str = trim_whitespace(val);
+    char *save_str = trim_whitespace(sep1 + 1);
+    char *tv_str = trim_whitespace(sep2 + 1);
+
+    if (path_str[0] == '\0') {
+        return;
+    }
+
+    int8_t save_code = CONFIG_ROM_SAVE_AUTO;
+    if (strcasecmp(save_str, "auto") != 0 && save_str[0] != '\0') {
+        int idx = config_save_type_from_key(save_str);
+        if (idx >= 0) {
+            save_code = (int8_t)config_save_type_code(idx);
+        }
+    }
+
+    config_tv_mode_t tv_mode = config_tv_mode_from_key(tv_str);
+    upsert_rom_opt_internal(path_str, save_code, tv_mode, false);
 }
 
 static void parse_config_line(char *line)
@@ -390,6 +552,8 @@ static void parse_config_line(char *line)
         } else {
             cfg.settings_pin[0] = '\0';
         }
+    } else if (strcasecmp(key, "rom_opt") == 0) {
+        parse_rom_opt_val(val);
     }
 }
 
@@ -454,8 +618,7 @@ bool config_save(void)
         return false;
     }
 
-    char out_buf[1024];
-    int len = snprintf(out_buf, sizeof(out_buf),
+    int len = snprintf(cfg_save_buffer, sizeof(cfg_save_buffer),
                        "# n64cart-manager configuration\n"
                        "default_save=%s\n"
                        "background=%s\n"
@@ -483,9 +646,22 @@ bool config_save(void)
                        ss_mode_to_key(cfg.screensaver_mode),
                        cfg.protect_files ? 1u : 0u,
                        cfg.settings_pin);
-    if (len <= 0 || (size_t)len >= sizeof(out_buf)) {
+    if (len <= 0 || (size_t)len >= sizeof(cfg_save_buffer)) {
         syslog(LOG_ERR, "config: formatted buffer overflow");
         return false;
+    }
+
+    for (int i = 0; i < rom_opt_count; i++) {
+        int n = snprintf(cfg_save_buffer + len, sizeof(cfg_save_buffer) - (size_t)len,
+                         "rom_opt=%s|%s|%s\n",
+                         rom_opts[i].path,
+                         config_save_code_key(rom_opts[i].save_type),
+                         config_tv_mode_key((config_tv_mode_t)rom_opts[i].tv_mode));
+        if (n <= 0 || (size_t)(len + n) >= sizeof(cfg_save_buffer)) {
+            syslog(LOG_ERR, "config: rom_opt buffer full at entry %d", i);
+            break;
+        }
+        len += n;
     }
 
     romfs_delete_path(CONFIG_FILE_PATH);
@@ -498,7 +674,7 @@ bool config_save(void)
         return false;
     }
 
-    uint32_t wrote = romfs_write_file(out_buf, (uint32_t)len, &file);
+    uint32_t wrote = romfs_write_file(cfg_save_buffer, (uint32_t)len, &file);
     uint32_t write_err = file.err;
     uint32_t close_err = romfs_close_file(&file);
     if (wrote != (uint32_t)len || write_err != ROMFS_NOERR || close_err != ROMFS_NOERR) {
@@ -656,4 +832,89 @@ void config_set_settings_pin(const char *pin)
 bool config_has_settings_pin(void)
 {
     return is_valid_pin(cfg.settings_pin);
+}
+
+bool config_get_rom_opt(const char *path, rom_opt_t *out)
+{
+    if (out) {
+        memset(out, 0, sizeof(*out));
+        out->save_type = CONFIG_ROM_SAVE_AUTO;
+        out->tv_mode = CONFIG_TV_AUTO;
+    }
+    if (!path || path[0] == '\0') {
+        return false;
+    }
+
+    char norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(path, norm, sizeof(norm));
+
+    for (int i = 0; i < rom_opt_count; i++) {
+        if (strcmp(rom_opts[i].path, norm) == 0) {
+            if (out) {
+                *out = rom_opts[i];
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode)
+{
+    if (!path || path[0] == '\0') {
+        return false;
+    }
+
+    char norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(path, norm, sizeof(norm));
+
+    bool exists = config_get_rom_opt(norm, NULL);
+    if (!exists && (save_type != CONFIG_ROM_SAVE_AUTO || tv_mode != CONFIG_TV_AUTO) &&
+            rom_opt_count >= CONFIG_ROM_OPTS_MAX) {
+        return false;
+    }
+
+    upsert_rom_opt_internal(norm, save_type, tv_mode, true);
+    return true;
+}
+
+void config_rename_rom_opt(const char *old_path, const char *new_path)
+{
+    if (!old_path || !new_path || old_path[0] == '\0' || new_path[0] == '\0') {
+        return;
+    }
+
+    char old_norm[CONFIG_PATH_MAX];
+    char new_norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(old_path, old_norm, sizeof(old_norm));
+    romfs_mgr_build_api_path(new_path, new_norm, sizeof(new_norm));
+
+    for (int i = 0; i < rom_opt_count; i++) {
+        if (strcmp(rom_opts[i].path, old_norm) == 0) {
+            romfs_mgr_safe_copy(rom_opts[i].path, sizeof(rom_opts[i].path), new_norm);
+            cfg_dirty = true;
+            return;
+        }
+    }
+}
+
+void config_remove_rom_opt(const char *path)
+{
+    if (!path || path[0] == '\0') {
+        return;
+    }
+
+    char norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(path, norm, sizeof(norm));
+
+    for (int i = 0; i < rom_opt_count; i++) {
+        if (strcmp(rom_opts[i].path, norm) == 0) {
+            for (int j = i; j + 1 < rom_opt_count; j++) {
+                rom_opts[j] = rom_opts[j + 1];
+            }
+            rom_opt_count--;
+            cfg_dirty = true;
+            return;
+        }
+    }
 }

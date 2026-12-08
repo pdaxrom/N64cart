@@ -19,6 +19,22 @@
 
 #define CONFIG_OPACITY_STEP              10
 #define CONFIG_OPACITY_DEFAULT           70
+#define CONFIG_ROM_OPTS_MAX              32
+
+#define CONFIG_ROM_SAVE_AUTO             (-1)
+
+typedef enum {
+    CONFIG_TV_AUTO = 0,
+    CONFIG_TV_NTSC = 1,
+    CONFIG_TV_PAL  = 2,
+    CONFIG_TV_MPAL = 3,
+} config_tv_mode_t;
+
+typedef struct {
+    char path[CONFIG_PATH_MAX];
+    int8_t save_type;    /* CONFIG_ROM_SAVE_AUTO (-1) or ROM_SAVE_* (0..6) */
+    uint8_t tv_mode;     /* config_tv_mode_t */
+} rom_opt_t;
 
 typedef enum {
     CONFIG_RES_AUTO = 0,
@@ -52,6 +68,13 @@ uint8_t config_save_type_code(int idx);
 const char *config_save_type_label(int idx);
 const char *config_save_type_key(int idx);
 int config_save_type_from_key(const char *key);
+const char *config_save_code_label(int save_code);
+const char *config_save_code_key(int save_code);
+
+int config_tv_mode_count(void);
+const char *config_tv_mode_label(config_tv_mode_t mode);
+const char *config_tv_mode_key(config_tv_mode_t mode);
+config_tv_mode_t config_tv_mode_from_key(const char *key);
 
 const char *config_res_label(config_res_t res, bool has_expansion);
 bool config_effective_hires(void);
@@ -85,3 +108,8 @@ void config_set_screensaver_mode(config_ss_mode_t mode);
 void config_set_protect_files(bool enable);
 void config_set_settings_pin(const char *pin);
 bool config_has_settings_pin(void);
+
+bool config_get_rom_opt(const char *path, rom_opt_t *out);
+bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode);
+void config_rename_rom_opt(const char *old_path, const char *new_path);
+void config_remove_rom_opt(const char *path);
