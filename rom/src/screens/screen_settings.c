@@ -174,8 +174,13 @@ static void show_system_info(void)
 
     if (hw_caps != 0) {
         const char *cic_reg = ((hw_caps & N64CART_REGION_MASK) == N64CART_REGION_PAL) ? "PAL" : "NTSC";
-        snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s)",
-                 n64cart_board_name(hw_caps), cic_reg);
+        if (hw_caps & N64CART_CAP_CIC_AUTO) {
+            snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s Auto)",
+                     n64cart_board_name(hw_caps), cic_reg);
+        } else {
+            snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s)",
+                     n64cart_board_name(hw_caps), cic_reg);
+        }
     } else {
         line_board[0] = '\0';
     }

@@ -155,6 +155,7 @@ CAP_USB|`0x00000800`|USB passthrough enabled
 CAP_FLASH_ADDR32|`0x00001000`|32-bit flash addressing (>16 MB) supported
 CAP_SI_EEPROM_RTC|`0x00002000`|Joybus SI pins wired (EEPROM & RTC)
 CAP_SRAM_256K|`0x00004000`|`SYS_CTRL` `SRAM_256K` (`0x400`) mirroring supported
+CAP_CIC_AUTO|`0x00008000`|Automatic NTSC/PAL CIC region switching enabled
 
 ## PCB
 
@@ -188,15 +189,17 @@ The default configuration is `BOARD=v3` and `REGION=ntsc`. Pass one of these opt
 - `-DBOARD=pico`: a generic Pico cartridge with up to 16 MB of flash, without the `SI_DAT`, `SI_CLK`, `NMI`, and `INT` signals.
 - `-DBOARD=pico-lite`: a PicoCart64-lite cartridge with up to 16 MB of flash, with the `SI_DAT`, `SI_CLK`, `NMI`, and `INT` signals.
 
-Select the firmware region according to the console:
+The firmware includes **automatic CIC region switching** (`CIC_AUTO_REGION=1` by default): a single firmware build works on NTSC, PAL, and PAL-M consoles. If the cartridge is inserted into a console of the other CIC region (e.g. a PAL console after being used on NTSC), it detects the CIC authentication timeout, switches and persists the region in a reserved flash sector before ROMFS (without touching ROMFS), and blinks the status LED — simply power-cycle the console once and the new region is remembered for all subsequent boots.
 
-| Console | CMake option | ROM Manager video mode |
+`-DREGION=ntsc|pal` (default: `ntsc`) only sets the initial CIC region on a fresh flash (pass `-DCIC_AUTO_REGION=0` to lock the CIC region at compile time):
+
+| Console | Initial `-DREGION` (optional) | ROM Manager video mode |
 |---|---|---|
 | NTSC | `-DREGION=ntsc` (default) | NTSC |
-| PAL | `-DREGION=pal` | PAL |
+| PAL | `-DREGION=pal` (or auto-switches from NTSC) | PAL |
 | PAL-M / MPAL (Brazil) | `-DREGION=ntsc` (default) | MPAL |
 
-`REGION` selects the cartridge's CIC security protocol. PAL-M consoles use the same protocol as NTSC consoles, so choose the NTSC firmware build for PAL-M too. ROM Manager gets the console's TV type from libdragon and selects the video mode automatically. No separate PAL-M build is needed, though it still needs testing on a real PAL-M console.
+PAL-M consoles use the NTSC CIC protocol. ROM Manager gets the console's TV type from libdragon and selects the video mode automatically.
 
 From the repository root, build the default configuration:
 

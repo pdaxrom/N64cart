@@ -28,31 +28,34 @@
 
 static inline void xflash_put_get(const uint8_t * tx, uint8_t * rx, size_t count, size_t rx_skip)
 {
-    const uint max_in_flight = 16 - 2; // account for data internal to SSI
+    const size_t max_in_flight = 12;
     size_t tx_count = count;
     size_t rx_count = count;
+    size_t in_flight = rx_skip;
+
     while (tx_count || rx_skip || rx_count) {
-        // NB order of reads, for pessimism rather than optimism
-        if (ssi_hw->sr & SSI_SR_BUSY_BITS) {
-            continue;
-        }
-        uint32_t tx_level = ssi_hw->txflr;
-        uint32_t rx_level = ssi_hw->rxflr;
-        if (tx_count && tx_level + rx_level < max_in_flight) {
+        if (tx_count && in_flight < max_in_flight && (ssi_hw->sr & SSI_SR_TFNF_BITS)) {
             ssi_hw->dr0 = (uint32_t) (tx ? *tx++ : 0);
             --tx_count;
+            ++in_flight;
         }
-        if (rx_level) {
-            uint8_t rxbyte = ssi_hw->dr0;
+        if (ssi_hw->sr & SSI_SR_RFNE_BITS) {
+            uint8_t rxbyte = (uint8_t) ssi_hw->dr0;
+            if (in_flight > 0) {
+                --in_flight;
+            }
             if (rx_skip) {
                 --rx_skip;
-            } else {
+            } else if (rx_count) {
                 if (rx) {
                     *rx++ = rxbyte;
                 }
                 --rx_count;
             }
         }
+    }
+
+    while (ssi_hw->sr & SSI_SR_BUSY_BITS) {
     }
 
     flash_cs_force(1);
@@ -126,15 +129,22 @@ bool flash_erase_sector(uint32_t addr)
     return true;
 }
 
+bool flash_write_page(uint32_t addr, const uint8_t * buffer)
+{
+    xflash_do_cmd(0x06, NULL, NULL, 0);
+
+    xflash_put_cmd_addr(SECTOR_WRITE, addr);
+    xflash_put_get(buffer, NULL, 256, CMD_ADDR_LEN);
+
+    xflash_wait_ready();
+
+    return true;
+}
+
 bool flash_write_sector(uint32_t addr, uint8_t * buffer)
 {
     for (int i = 0; i < 4096; i += 256) {
-        xflash_do_cmd(0x06, NULL, NULL, 0);
-
-        xflash_put_cmd_addr(SECTOR_WRITE, addr + i);
-        xflash_put_get(&buffer[i], NULL, 256, CMD_ADDR_LEN);
-
-        xflash_wait_ready();
+        flash_write_page(addr + i, &buffer[i]);
     }
 
     return true;
@@ -293,4 +303,37 @@ void flash_quad_cont_read_mode(void)
     ssi_hw->ssienr = 1;
 
     return;
+}
+
+void flash_quad_read(uint32_t addr, uint8_t * buffer, uint32_t len)
+{
+    uint32_t cur_ndf = FLASH_QUAD_BURST_WORDS - 1;
+
+    while (len > 0) {
+        uint32_t words = (len + 1u) >> 1;
+        if (words > FLASH_QUAD_BURST_WORDS) {
+            words = FLASH_QUAD_BURST_WORDS;
+        }
+
+        flash_quad_burst_start(addr, words - 1u, &cur_ndf);
+        for (uint32_t i = 0; i < words; i++) {
+            uint16_t w = flash_quad_burst_get16();
+            if (len > 0) {
+                *buffer++ = (uint8_t)(w >> 8);
+                len--;
+            }
+            if (len > 0) {
+                *buffer++ = (uint8_t)(w & 0xffu);
+                len--;
+            }
+        }
+        addr += words << 1;
+    }
+
+    flash_quad_burst_drain();
+    if (cur_ndf != FLASH_QUAD_BURST_WORDS - 1) {
+        ssi_hw->ssienr = 0;
+        ssi_hw->ctrlr1 = FLASH_QUAD_BURST_WORDS - 1;
+        ssi_hw->ssienr = 1;
+    }
 }

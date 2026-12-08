@@ -29,6 +29,8 @@ void flash_config(void);
 
 bool flash_erase_sector(uint32_t addr);
 
+bool flash_write_page(uint32_t addr, const uint8_t * buffer);
+
 bool flash_write_sector(uint32_t addr, uint8_t * buffer);
 
 bool flash_read(uint32_t addr, uint8_t * buffer, uint32_t len);
@@ -54,6 +56,8 @@ uint32_t flash_read32(uint32_t addr);
 void flash_quad_gpio_init(void);
 
 void flash_quad_cont_read_mode(void);
+
+void flash_quad_read(uint32_t addr, uint8_t * buffer, uint32_t len);
 
 static inline void flash_quad_burst_drain(void)
 {

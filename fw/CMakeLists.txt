@@ -33,12 +33,16 @@ if(NOT DEFINED REGION)
     set(REGION "ntsc")
 endif()
 
+if(NOT DEFINED CIC_AUTO_REGION)
+    set(CIC_AUTO_REGION 1)
+endif()
+
 if(REGION STREQUAL "pal")
     set(CONFIG_REGION_PAL 1)
-    message(STATUS "Region PAL")
+    message(STATUS "Default CIC region: PAL (auto-switch=${CIC_AUTO_REGION})")
 else()
     set(CONFIG_REGION_PAL 0)
-    message(STATUS "Region NTSC")
+    message(STATUS "Default CIC region: NTSC (auto-switch=${CIC_AUTO_REGION})")
 endif()
 
 # Check for custom cross environment settings
@@ -86,6 +90,7 @@ add_compile_options(
     -DGIT_HASH_HEX=0x${GIT_HASH}
     -DROMFS_NO_INTERNAL_BUFFERS
     -DCONFIG_REGION_PAL=${CONFIG_REGION_PAL}
+    -DCONFIG_CIC_AUTO_REGION=${CIC_AUTO_REGION}
 )
 
 list(APPEND CSOURCES

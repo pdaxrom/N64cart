@@ -12,6 +12,7 @@
 #include "hardware/structs/ssi.h"
 #include "main.h"
 #include "n64.h"
+#include "n64_cic.h"
 #include "n64_pi.pio.h"
 #include "n64_rtc.h"
 #include "pico/multicore.h"
@@ -59,10 +60,14 @@ uint16_t sys64_ctrl_reg = 0x11;
 #define N64CART_CAP_FLASH_ADDR32   0x00001000u
 #define N64CART_CAP_SI_EEPROM_RTC  0x00002000u
 #define N64CART_CAP_SRAM_256K      0x00004000u
+#define N64CART_CAP_CIC_AUTO       0x00008000u
 
 static uint32_t get_hw_caps(void)
 {
-    uint32_t caps = N64CART_BOARD_ID | N64CART_REGION_ID | N64CART_CAP_SRAM_256K;
+    uint32_t caps = N64CART_BOARD_ID | (cic_is_pal() ? 0x10u : 0x00u) | N64CART_CAP_SRAM_256K;
+#if !defined(CONFIG_CIC_AUTO_REGION) || (CONFIG_CIC_AUTO_REGION == 1)
+    caps |= N64CART_CAP_CIC_AUTO;
+#endif
 #ifdef PICO_DEFAULT_LED_PIN
     caps |= N64CART_CAP_LED;
 #if defined(PICO_LED_WS2812) && (PICO_LED_WS2812 == 1)
@@ -98,6 +103,17 @@ uint8_t *si_eeprom = &pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2];
 
 static uint16_t *sram_16 = (uint16_t *) pi_sram;
 static const uint16_t *rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
+static volatile bool pi_rom_seen = false;
+
+bool n64_pi_rom_seen(void)
+{
+    return pi_rom_seen;
+}
+
+void n64_pi_reset_rom_seen(void)
+{
+    pi_rom_seen = false;
+}
 
 void backup_rom_lookup(void)
 {
@@ -950,6 +966,7 @@ void n64_pi(void)
         } else
 #endif
         if (__builtin_expect(last_addr >= 0x10000000 && last_addr <= 0x1FBFFFFF, 1)) {
+            pi_rom_seen = true;
             addr = handle_rom_pi(pio, last_addr, rom_burst_dirty);
             rom_burst_dirty = true;
         } else {

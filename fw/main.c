@@ -12,6 +12,7 @@
 #include "flashrom.h"
 #include "hardware/clocks.h"
 #include "hardware/flash.h"
+#include "hardware/timer.h"
 #include "hardware/vreg.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "n64.h"
@@ -40,6 +41,7 @@ static const struct flash_chip flash_chip[] = {
 };
 
 static const struct flash_chip *used_flash_chip;
+static bool flash_in_quad_mode = false;
 
 // #define DEBUG_FS 1
 
@@ -77,7 +79,11 @@ bool romfs_flash_sector_read(uint32_t offset, uint8_t *buffer, uint32_t need)
 #ifdef DEBUG_FS
     printf("%s: offset %08X\n", __func__, offset);
 #endif
-    flash_read(offset, buffer, need);
+    if (flash_in_quad_mode) {
+        flash_quad_read(offset, buffer, need);
+    } else {
+        flash_read(offset, buffer, need);
+    }
 
     return true;
 }
@@ -153,6 +159,7 @@ int main(void)
     gpio_init(N64_CIC_DIO);
     gpio_init(N64_COLD_RESET);
 
+    gpio_pull_up(N64_CIC_DCLK);
     gpio_pull_up(N64_CIC_DIO);
     gpio_pull_up(N64_SI_DATA);
 
@@ -181,10 +188,6 @@ int main(void)
 #endif
 #endif
 
-    //#ifdef DEBUG_INFO
-    printf("N64cart fw v%d.%d (" GIT_HASH ") by pdaXrom!\n", FIRMWARE_VERSION / 256, FIRMWARE_VERSION % 256);
-    //#endif
-
     if (used_flash_chip == NULL) {
         printf("Unknown ROM chip, system stopped!\n");
         while (true) {
@@ -206,6 +209,11 @@ int main(void)
     flash_quad_exit_cont_read_mode();
     flash_spi_mode();
     flash_config();
+
+    cic_init();
+
+    flash_quad_cont_read_mode();
+    flash_in_quad_mode = true;
 
     uint32_t flash_map_size, flash_list_size;
 
@@ -235,11 +243,14 @@ int main(void)
         }
     }
 
-    flash_quad_cont_read_mode();
-
     multicore_launch_core1(n64_pi);
 
     si_main();
+
+    /* Keep boot banner <= 30 bytes so it fits in the 32-byte UART TX FIFO without stalling CIC startup */
+    printf("N64cart %d.%d %s %lums\n", FIRMWARE_VERSION / 256, FIRMWARE_VERSION % 256,
+           cic_is_pal() ? "PAL" : "NTSC", (unsigned long)(time_us_64() / 1000ull));
+
     cic_main();
 
     return 0;
