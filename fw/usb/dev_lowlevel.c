@@ -761,6 +761,7 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
 #endif
             } else if (req->type == CART_REBOOT) {
                 printf("reboot ...\n");
+                n64_rtc_prepare_reboot();
                 watchdog_reboot(0, 0, 100);
             }
             return;

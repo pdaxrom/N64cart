@@ -33,6 +33,7 @@ Data Line, Bidir (DIO):  CIC Pin 15
 
 #include "hardware/gpio.h"
 #include "hardware/watchdog.h"
+#include "n64_rtc.h"
 #include "main.h"
 #include "n64.h"
 #include "n64_pi.h"
@@ -577,6 +578,7 @@ static void cic_run(void)
     //    restore_rom_lookup();
     //    n64_pi_restart();
     printf("reboot ...\n");
+    n64_rtc_prepare_reboot();
     watchdog_reboot(0, 0, 100);
 }
 

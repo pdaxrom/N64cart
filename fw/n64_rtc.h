@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 void n64_rtc_init(void);
+void n64_rtc_prepare_reboot(void);
 uint32_t n64_rtc_get_epoch(void);
 void n64_rtc_set_epoch(uint32_t epoch_sec);
 uint8_t n64_rtc_get_status(void);

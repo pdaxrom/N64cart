@@ -10,10 +10,13 @@
 
 #include "hardware/sync.h"
 #include "hardware/timer.h"
+#include "hardware/watchdog.h"
 
 #define RTC_DEFAULT_EPOCH 946684800u /* 2000-01-01 00:00:00 */
 #define RTC_MIN_EPOCH     631152000u /* 1990-01-01 00:00:00 */
 #define RTC_MAX_EPOCH     4102444799u /* 2099-12-31 23:59:59 */
+#define RTC_SCRATCH_MAGIC 0x52544331u /* "RTC1" */
+#define RTC_REBOOT_COMP_US 150000ull
 
 static spin_lock_t *rtc_lock;
 static uint32_t rtc_base_sec = RTC_DEFAULT_EPOCH;
@@ -139,6 +142,33 @@ static uint32_t bcd_to_epoch(const uint8_t in[8])
     return (uint32_t)days * 86400u + hour * 3600u + min * 60u + sec;
 }
 
+static uint32_t rtc_scratch_tag(uint32_t epoch, uint32_t nv0, uint32_t nv1, uint8_t ctrl)
+{
+    uint32_t h = RTC_SCRATCH_MAGIC;
+    h ^= epoch;
+    h *= 0x01000193u;
+    h ^= nv0;
+    h *= 0x01000193u;
+    h ^= nv1;
+    h *= 0x01000193u;
+    h ^= (uint32_t)ctrl;
+    h *= 0x01000193u;
+    return (h & 0xffffff00u) | (uint32_t)ctrl;
+}
+
+static void rtc_save_scratch_locked(uint32_t epoch)
+{
+    uint32_t nv0, nv1;
+    memcpy(&nv0, rtc_nvram, 4);
+    memcpy(&nv1, rtc_nvram + 4, 4);
+    uint8_t ctrl = (uint8_t)((rtc_ctrl_lo & 0x03u) | (rtc_ctrl_hi & 0x04u));
+
+    watchdog_hw->scratch[0] = epoch;
+    watchdog_hw->scratch[2] = nv0;
+    watchdog_hw->scratch[3] = nv1;
+    watchdog_hw->scratch[1] = rtc_scratch_tag(epoch, nv0, nv1, ctrl);
+}
+
 void n64_rtc_init(void)
 {
     if (!rtc_lock) {
@@ -151,6 +181,44 @@ void n64_rtc_init(void)
     rtc_ctrl_lo = 0;
     rtc_ctrl_hi = 0;
     memset(rtc_nvram, 0, sizeof(rtc_nvram));
+    rtc_cached_sec = 0xffffffffu;
+
+    if (watchdog_caused_reboot()) {
+        uint32_t s0 = watchdog_hw->scratch[0];
+        uint32_t s1 = watchdog_hw->scratch[1];
+        uint32_t s2 = watchdog_hw->scratch[2];
+        uint32_t s3 = watchdog_hw->scratch[3];
+        uint8_t ctrl = (uint8_t)(s1 & 0x07u);
+
+        if (s0 >= RTC_MIN_EPOCH && s0 <= RTC_MAX_EPOCH &&
+                s1 == rtc_scratch_tag(s0, s2, s3, ctrl)) {
+            rtc_base_sec = s0;
+            rtc_ctrl_lo = ctrl & 0x03u;
+            rtc_ctrl_hi = ctrl & 0x04u;
+            memcpy(rtc_nvram, &s2, 4);
+            memcpy(rtc_nvram + 4, &s3, 4);
+        }
+    }
+    spin_unlock(rtc_lock, irq_state);
+}
+
+void n64_rtc_prepare_reboot(void)
+{
+    if (!rtc_lock) {
+        return;
+    }
+
+    uint32_t irq_state = spin_lock_blocking(rtc_lock);
+    uint32_t epoch = current_epoch_locked();
+    if (!(rtc_ctrl_hi & 0x04u)) {
+        uint64_t now_us = time_us_64();
+        if (now_us >= rtc_base_us && (now_us - rtc_base_us) + RTC_REBOOT_COMP_US >= 1000000ull) {
+            if (epoch < RTC_MAX_EPOCH) {
+                epoch++;
+            }
+        }
+    }
+    rtc_save_scratch_locked(epoch);
     spin_unlock(rtc_lock, irq_state);
 }
 
@@ -175,6 +243,7 @@ void n64_rtc_set_epoch(uint32_t epoch_sec)
     rtc_base_us = time_us_64();
     rtc_ctrl_lo = 0;
     rtc_ctrl_hi = 0;
+    rtc_save_scratch_locked(epoch_sec);
     spin_unlock(rtc_lock, irq_state);
 }
 
