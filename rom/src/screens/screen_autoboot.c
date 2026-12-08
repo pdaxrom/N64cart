@@ -1,0 +1,115 @@
+/**
+ * Copyright (c) 2022-2026 sashz /pdaXrom.org/
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+#include <libdragon.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "syslog.h"
+#include "core/config.h"
+#include "core/romfs_mgr.h"
+#include "core/rom_loader.h"
+#include "screens/screen_autoboot.h"
+#include "ui/ui_core.h"
+#include "ui/ui_msgbox.h"
+#include "ui/ui_theme.h"
+#include "ui/ui_window.h"
+
+static void autoboot_status_cb(const char *message, void *user_data)
+{
+    (void)user_data;
+    ui_msgbox_status_show("Autoboot", message);
+}
+
+void screen_autoboot_run(void)
+{
+    bool skip_flag = rom_loader_consume_skip_autoboot();
+    if (skip_flag || sys_reset_type() == RESET_WARM) {
+        syslog(LOG_INFO, "autoboot: skipped (%s)", skip_flag ? "manager reboot" : "warm reset");
+        return;
+    }
+
+    const manager_config_t *cfg = config_get();
+    if (!cfg || cfg->autoboot[0] == '\0') {
+        return;
+    }
+
+    bool is_dir = false;
+    if (!romfs_mgr_exists(cfg->autoboot, &is_dir) || is_dir || !rom_loader_can_launch(cfg->autoboot)) {
+        syslog(LOG_INFO, "autoboot: target '%s' missing or invalid", cfg->autoboot);
+        return;
+    }
+
+    uint32_t delay_ms = cfg->autoboot_delay_ms;
+    if (delay_ms < CONFIG_AUTOBOOT_DELAY_MIN_MS) {
+        delay_ms = CONFIG_AUTOBOOT_DELAY_DEFAULT_MS;
+    }
+
+    uint32_t start_ticks = TICKS_READ();
+    uint32_t total_ticks = TICKS_FROM_MS(delay_ms);
+    const char *rom_name = romfs_mgr_basename(cfg->autoboot);
+
+    ui_window_t win = {
+        .x = 24,
+        .y = 68,
+        .w = 272,
+        .h = 104,
+        .title = "Autoboot",
+        .title_right = NULL,
+        .footer = "Hold [B] Cancel  [A] Boot Now",
+    };
+
+    while (1) {
+        uint32_t elapsed = TICKS_DISTANCE(start_ticks, TICKS_READ());
+        int pct = (total_ticks > 0) ? (int)((uint64_t)elapsed * 100u / total_ticks) : 100;
+        if (pct > 100) {
+            pct = 100;
+        }
+
+        uint32_t rem_ms = (elapsed < total_ticks) ?
+                          (uint32_t)(((uint64_t)(total_ticks - elapsed) * delay_ms) / total_ticks) : 0;
+        char timer_str[16];
+        snprintf(timer_str, sizeof(timer_str), "%lu.%lus",
+                 (unsigned long)(rem_ms / 1000u),
+                 (unsigned long)((rem_ms % 1000u) / 100u));
+        win.title_right = timer_str;
+
+        display_context_t raw_disp = display_get();
+        surface_t cached;
+        display_context_t disp = ui_surface_begin_cached(raw_disp, &cached);
+        ui_draw_bg(disp);
+        ui_window_draw(disp, &win);
+
+        int cx = ui_window_content_x(&win);
+        int cw = ui_window_content_w(&win);
+        int cy = ui_window_content_y(&win);
+
+        ui_draw_text_centered(disp, cx, cw, cy + 4, "Starting ROM:", UI_COL_TEXT_DIM);
+        ui_draw_text_clipped(disp, cx + 4, cy + 18, cw - 8, UI_FONT_H + 2, 0, rom_name, UI_COL_TEXT_ACCENT);
+        ui_draw_progress(disp, cx + 4, cy + 38, cw - 8, 12, pct);
+
+        ui_surface_show_cached(raw_disp, &cached);
+
+        joypad_poll();
+        joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
+        joypad_buttons_t held = joypad_get_buttons_held(JOYPAD_PORT_1);
+
+        if (pressed.b || held.b) {
+            syslog(LOG_INFO, "autoboot: cancelled by user");
+            return;
+        }
+
+        if (pressed.a || pressed.start || elapsed >= total_ticks) {
+            break;
+        }
+    }
+
+    ui_msgbox_status_show("Autoboot", "Loading ROM...");
+    const char *err = rom_loader_launch(cfg->autoboot, autoboot_status_cb, NULL);
+    if (err) {
+        ui_msgbox_error("Autoboot Failed", err, rom_name);
+    }
+}

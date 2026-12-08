@@ -36,7 +36,6 @@ static void image_stbi_free(void *ptr);
 
 #define ROMFS_PATH_MAX 256
 
-static int scr_width, scr_height, scr_scale;
 static uint8_t image_romfs_io_buffer[ROMFS_FLASH_SECTOR];
 static uint8_t *image_decode_arena = NULL;
 static size_t image_decode_arena_size = 0;
@@ -138,11 +137,6 @@ static void build_romfs_api_path(const char *path, char *out, size_t out_size)
     }
 }
 
-static int valign(const char *s)
-{
-    return (scr_width >> 1) - strlen(s) * 4 * scr_scale;
-}
-
 static void copy_rgb_to_rgba(uint8_t *dst, int dst_stride, const uint8_t *src, int width, int height)
 {
     for (int y = 0; y < height; y++) {
@@ -158,7 +152,7 @@ static void copy_rgb_to_rgba(uint8_t *dst, int dst_stride, const uint8_t *src, i
     }
 }
 
-static bool image_decode_to_rgba(char *name, int screen_w, int screen_h, uint8_t *output, size_t output_size,
+static bool image_decode_to_rgba(const char *name, int screen_w, int screen_h, uint8_t *output, size_t output_size,
                                  int output_stride, const char *target)
 {
     char path[ROMFS_PATH_MAX];
@@ -218,61 +212,53 @@ static bool image_decode_to_rgba(char *name, int screen_w, int screen_h, uint8_t
            (unsigned long)length, picture_data[0], picture_data[1], length > 2 ? picture_data[2] : 0,
            length > 3 ? picture_data[3] : 0, (unsigned long)err, romfs_strerror(err));
 
-    if (picture_data[0] == 0xff && picture_data[1] == 0xd8) {
-        syslog(LOG_INFO, "image_decode: JPEG signature ok");
+    int w, h, channels;
 
-        int w, h, channels;
+    image_decode_arena_reset();
+    stbi_uc *stbi_img = stbi_load_from_memory(picture_data, (int)length, &w, &h, &channels, 3);
 
-        image_decode_arena_reset();
-        stbi_uc *stbi_img = stbi_load_from_memory(picture_data, (int)length, &w, &h, &channels, 3);
+    free(picture_data);
 
-        free(picture_data);
+    if (stbi_img) {
+        syslog(LOG_INFO, "image w = %d, h = %d, c = %d", w, h, channels);
 
-        if (stbi_img) {
-            syslog(LOG_INFO, "image w = %d, h = %d, c = %d", w, h, channels);
-
-            bool ok = true;
-            if (w != screen_w || h != screen_h) {
-                size_t resized_size = (size_t)screen_w * screen_h * 3;
-                uint8_t *resized = malloc(resized_size);
-                if (resized) {
-                    ok = stbir_resize_uint8_linear(stbi_img, w, h, w * 3, resized, screen_w, screen_h, screen_w * 3,
-                                                   STBIR_RGB) != NULL;
-                    if (ok) {
-                        copy_rgb_to_rgba(output, output_stride, resized, screen_w, screen_h);
-                    }
-                    free(resized);
-                } else {
-                    ok = false;
-                    syslog(LOG_ERR, "image_decode: cannot allocate resize buffer size=%lu",
-                           (unsigned long)resized_size);
+        bool ok = true;
+        if (w != screen_w || h != screen_h) {
+            size_t resized_size = (size_t)screen_w * screen_h * 3;
+            uint8_t *resized = malloc(resized_size);
+            if (resized) {
+                ok = stbir_resize_uint8_linear(stbi_img, w, h, w * 3, resized, screen_w, screen_h, screen_w * 3,
+                                               STBIR_RGB) != NULL;
+                if (ok) {
+                    copy_rgb_to_rgba(output, output_stride, resized, screen_w, screen_h);
                 }
-                if (!ok) {
-                    syslog(LOG_ERR, "image_decode: resize failed src=%dx%d dst=%dx%d", w, h, screen_w, screen_h);
-                }
+                free(resized);
             } else {
-                copy_rgb_to_rgba(output, output_stride, stbi_img, screen_w, screen_h);
+                ok = false;
+                syslog(LOG_ERR, "image_decode: cannot allocate resize buffer size=%lu",
+                       (unsigned long)resized_size);
             }
-
-            syslog(LOG_INFO, "resized w = %d, h = %d, c = %d", screen_w, screen_h, channels);
-            stbi_image_free(stbi_img);
-            syslog(LOG_INFO, "image decode arena used=%lu", (unsigned long)image_decode_arena_used);
-            image_decode_arena_reset();
-            return ok;
+            if (!ok) {
+                syslog(LOG_ERR, "image_decode: resize failed src=%dx%d dst=%dx%d", w, h, screen_w, screen_h);
+            }
         } else {
-            syslog(LOG_ERR, "image_decode: stbi decode failed: %s", stbi_failure_reason());
-            image_decode_arena_reset();
+            copy_rgb_to_rgba(output, output_stride, stbi_img, screen_w, screen_h);
         }
-    } else {
-        syslog(LOG_ERR, "image_decode: not a JPEG path='%s' first=%02X %02X", path, picture_data[0],
-               picture_data[1]);
-        free(picture_data);
+
+        syslog(LOG_INFO, "resized w = %d, h = %d, c = %d", screen_w, screen_h, channels);
+        stbi_image_free(stbi_img);
+        syslog(LOG_INFO, "image decode arena used=%lu", (unsigned long)image_decode_arena_used);
+        image_decode_arena_reset();
+        return ok;
     }
+
+    syslog(LOG_ERR, "image_decode: stbi decode failed: %s", stbi_failure_reason());
+    image_decode_arena_reset();
 
     return false;
 }
 
-bool image_load_into(char *name, int screen_w, int screen_h, sprite_t *image, size_t image_size)
+bool image_load_into(const char *name, int screen_w, int screen_h, sprite_t *image, size_t image_size)
 {
     size_t required_size = sizeof(sprite_t) + (size_t)screen_w * screen_h * 4;
     if (!image || image_size < required_size) {
@@ -291,7 +277,7 @@ bool image_load_into(char *name, int screen_w, int screen_h, sprite_t *image, si
                                 image_size - sizeof(sprite_t), screen_w * 4, "sprite");
 }
 
-bool image_load_to_surface(char *name, display_context_t disp)
+bool image_load_to_surface(const char *name, display_context_t disp)
 {
     if (!disp) {
         syslog(LOG_ERR, "image_load_to_surface: no display surface");
@@ -307,7 +293,7 @@ bool image_load_to_surface(char *name, display_context_t disp)
                                 disp->stride, "display");
 }
 
-sprite_t *image_load(char *name, int screen_w, int screen_h)
+sprite_t *image_load(const char *name, int screen_w, int screen_h)
 {
     size_t image_size = sizeof(sprite_t) + (size_t)screen_w * screen_h * 4;
     sprite_t *image = malloc(image_size);
@@ -322,45 +308,4 @@ sprite_t *image_load(char *name, int screen_w, int screen_h)
     }
 
     return image;
-}
-
-void image_view(char *name, int screen_w, int screen_h, int screen_scale)
-{
-    static display_context_t disp = 0;
-
-    scr_width = screen_w;
-    scr_height = screen_h;
-    scr_scale = screen_scale;
-
-    while (true) {
-        syslog(LOG_INFO, "image_view: open '%s'", name ? name : "(null)");
-        disp = display_get();
-
-        bool loaded = image_load_to_surface(name, disp);
-
-        if (loaded) {
-            syslog(LOG_INFO, "image_view: loaded '%s'", name ? name : "(null)");
-        } else {
-            syslog(LOG_ERR, "image_view: load failed '%s'", name ? name : "(null)");
-            graphics_draw_box(disp, 40 * scr_scale, 110 * scr_scale, (320 - 40 * 2) * scr_scale, 50 * scr_scale, 0x00000080);
-            graphics_draw_box(disp, 45 * scr_scale, 115 * scr_scale, (320 - 45 * 2) * scr_scale, 40 * scr_scale, 0x77777780);
-            static const char *fopen_error_1 = "Can't open image file!";
-            graphics_draw_text(disp, valign(fopen_error_1), 120 * scr_scale, fopen_error_1);
-            static const char *fopen_error_2 = "Press (B) to continue";
-            graphics_draw_text(disp, valign(fopen_error_2), 130 * scr_scale, fopen_error_2);
-        }
-
-        display_show(disp);
-
-        while (1) {
-            joypad_poll();
-            joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
-
-            if (pressed.b) {
-                break;
-            }
-        }
-
-        break;
-    }
 }

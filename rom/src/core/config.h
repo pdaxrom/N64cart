@@ -1,0 +1,66 @@
+/**
+ * Copyright (c) 2022-2026 sashz /pdaXrom.org/
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define CONFIG_FILE_PATH                 "/n64cart.cfg"
+#define CONFIG_PATH_MAX                  256
+#define CONFIG_AUTOBOOT_DELAY_MIN_MS     500
+#define CONFIG_AUTOBOOT_DELAY_MAX_MS     5000
+#define CONFIG_AUTOBOOT_DELAY_STEP_MS    500
+#define CONFIG_AUTOBOOT_DELAY_DEFAULT_MS 1500
+
+#define CONFIG_OPACITY_STEP              10
+#define CONFIG_OPACITY_DEFAULT           70
+
+typedef enum {
+    CONFIG_RES_AUTO = 0,
+    CONFIG_RES_640x480 = 1,
+    CONFIG_RES_320x240 = 2,
+} config_res_t;
+
+typedef struct {
+    int default_save_idx;
+    char background[CONFIG_PATH_MAX];
+    char autoboot[CONFIG_PATH_MAX];
+    uint32_t autoboot_delay_ms;
+    config_res_t resolution;
+    uint8_t ui_opacity; /* 0..100 percent */
+    uint8_t led_r;      /* 0..100 percent */
+    uint8_t led_g;      /* 0..100 percent */
+    uint8_t led_b;      /* 0..100 percent */
+} manager_config_t;
+
+int config_save_type_count(void);
+uint8_t config_save_type_code(int idx);
+const char *config_save_type_label(int idx);
+const char *config_save_type_key(int idx);
+int config_save_type_from_key(const char *key);
+
+const char *config_res_label(config_res_t res, bool has_expansion);
+bool config_effective_hires(void);
+
+uint8_t config_opacity_to_alpha(uint8_t opacity_pct);
+uint8_t config_pct_to_u8(uint8_t pct);
+void config_apply_led(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct);
+
+void config_init_defaults(void);
+bool config_load(void);
+bool config_save(void);
+bool config_is_dirty(void);
+const manager_config_t *config_get(void);
+void config_restore(const manager_config_t *snapshot);
+
+void config_set_default_save(int idx);
+void config_set_background(const char *path);
+void config_set_autoboot(const char *path);
+void config_set_autoboot_delay_ms(uint32_t delay_ms);
+void config_set_resolution(config_res_t res);
+void config_set_ui_opacity(uint8_t opacity_pct);
+void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct);

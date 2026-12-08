@@ -1,0 +1,468 @@
+/**
+ * Copyright (c) 2022-2026 sashz /pdaXrom.org/
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+#include <ctype.h>
+#include <libdragon.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../../fw/romfs/romfs.h"
+#include "n64cart.h"
+#include "syslog.h"
+#include "core/config.h"
+#include "core/romfs_mgr.h"
+
+typedef struct {
+    uint8_t code;
+    const char *key;
+    const char *label;
+} save_type_desc_t;
+
+static const save_type_desc_t save_types[] = {
+    { 1, "sram256k", "SRAM 256K" },
+    { 6, "sram768k", "SRAM 768K" },
+    { 2, "sram1m",   "SRAM 1M"   },
+    { 5, "fram1m",   "FRAM 1M"   },
+    { 3, "eep4k",    "EEP 4K"    },
+    { 4, "eep16k",   "EEP 16K"   },
+    { 0, "none",     "NONE"      },
+};
+
+static manager_config_t cfg;
+static bool cfg_dirty = false;
+static uint8_t cfg_io_buffer[ROMFS_FLASH_SECTOR];
+
+int config_save_type_count(void)
+{
+    return (int)(sizeof(save_types) / sizeof(save_types[0]));
+}
+
+uint8_t config_save_type_code(int idx)
+{
+    if (idx < 0 || idx >= config_save_type_count()) {
+        return save_types[0].code;
+    }
+    return save_types[idx].code;
+}
+
+const char *config_save_type_label(int idx)
+{
+    if (idx < 0 || idx >= config_save_type_count()) {
+        return save_types[0].label;
+    }
+    return save_types[idx].label;
+}
+
+const char *config_save_type_key(int idx)
+{
+    if (idx < 0 || idx >= config_save_type_count()) {
+        return save_types[0].key;
+    }
+    return save_types[idx].key;
+}
+
+int config_save_type_from_key(const char *key)
+{
+    if (!key) {
+        return -1;
+    }
+    for (int i = 0; i < config_save_type_count(); i++) {
+        if (strcasecmp(key, save_types[i].key) == 0 || strcasecmp(key, save_types[i].label) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static const char *res_to_key(config_res_t res)
+{
+    switch (res) {
+    case CONFIG_RES_640x480: return "640x480";
+    case CONFIG_RES_320x240: return "320x240";
+    default:                 return "auto";
+    }
+}
+
+static config_res_t res_from_key(const char *val)
+{
+    if (!val) {
+        return CONFIG_RES_AUTO;
+    }
+    if (strcasecmp(val, "640x480") == 0) {
+        return CONFIG_RES_640x480;
+    }
+    if (strcasecmp(val, "320x240") == 0) {
+        return CONFIG_RES_320x240;
+    }
+    return CONFIG_RES_AUTO;
+}
+
+const char *config_res_label(config_res_t res, bool has_expansion)
+{
+    switch (res) {
+    case CONFIG_RES_640x480:
+        return has_expansion ? "640x480" : "320x240";
+    case CONFIG_RES_320x240:
+        return "320x240";
+    default:
+        return has_expansion ? "Auto (640)" : "Auto (320)";
+    }
+}
+
+bool config_effective_hires(void)
+{
+    if (!is_memory_expanded()) {
+        return false;
+    }
+    return cfg.resolution != CONFIG_RES_320x240;
+}
+
+static uint8_t clamp_pct(long val)
+{
+    if (val < 0) {
+        return 0;
+    }
+    if (val > 100) {
+        return 100;
+    }
+    return (uint8_t)val;
+}
+
+uint8_t config_pct_to_u8(uint8_t pct)
+{
+    if (pct >= 100) {
+        return 255;
+    }
+    return (uint8_t)(((unsigned)pct * 255u + 50u) / 100u);
+}
+
+uint8_t config_opacity_to_alpha(uint8_t opacity_pct)
+{
+    return config_pct_to_u8(clamp_pct(opacity_pct));
+}
+
+void config_apply_led(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct)
+{
+#ifdef DISABLE_RGB_LED
+    uint32_t on = (r_pct || g_pct || b_pct) ? 1u : 0u;
+    io_write(N64CART_LED_CTRL, on);
+#else
+    uint32_t r = config_pct_to_u8(r_pct);
+    uint32_t g = config_pct_to_u8(g_pct);
+    uint32_t b = config_pct_to_u8(b_pct);
+    uint32_t rgb = (r << 16) | (g << 8) | b;
+    io_write(N64CART_LED_CTRL, rgb);
+#endif
+}
+
+static char *trim_whitespace(char *s)
+{
+    while (*s && isspace((unsigned char)*s)) {
+        s++;
+    }
+    size_t len = strlen(s);
+    while (len > 0 && isspace((unsigned char)s[len - 1])) {
+        s[--len] = '\0';
+    }
+    return s;
+}
+
+static uint32_t clamp_delay_ms(uint32_t ms)
+{
+    if (ms < CONFIG_AUTOBOOT_DELAY_MIN_MS) {
+        return CONFIG_AUTOBOOT_DELAY_MIN_MS;
+    }
+    if (ms > CONFIG_AUTOBOOT_DELAY_MAX_MS) {
+        return CONFIG_AUTOBOOT_DELAY_MAX_MS;
+    }
+    return ms;
+}
+
+static void normalize_config_path(const char *in, char *out, size_t out_size)
+{
+    if (!out || out_size == 0) {
+        return;
+    }
+    if (!in || in[0] == '\0') {
+        out[0] = '\0';
+        return;
+    }
+    if (strcasecmp(in, "none") == 0) {
+        romfs_mgr_safe_copy(out, out_size, "none");
+        return;
+    }
+    romfs_mgr_build_api_path(in, out, out_size);
+}
+
+void config_init_defaults(void)
+{
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.default_save_idx = 0;
+    cfg.background[0] = '\0';
+    cfg.autoboot[0] = '\0';
+    cfg.autoboot_delay_ms = CONFIG_AUTOBOOT_DELAY_DEFAULT_MS;
+    cfg.resolution = CONFIG_RES_AUTO;
+    cfg.ui_opacity = CONFIG_OPACITY_DEFAULT;
+    cfg.led_r = 0;
+    cfg.led_g = 0;
+    cfg.led_b = 0;
+    cfg_dirty = false;
+}
+
+static void parse_config_line(char *line)
+{
+    char *s = trim_whitespace(line);
+    if (*s == '\0' || *s == '#' || *s == ';') {
+        return;
+    }
+
+    char *eq = strchr(s, '=');
+    if (!eq) {
+        return;
+    }
+
+    *eq = '\0';
+    char *key = trim_whitespace(s);
+    char *val = trim_whitespace(eq + 1);
+
+    if (strcasecmp(key, "default_save") == 0) {
+        int idx = config_save_type_from_key(val);
+        if (idx >= 0) {
+            cfg.default_save_idx = idx;
+        }
+    } else if (strcasecmp(key, "background") == 0) {
+        normalize_config_path(val, cfg.background, sizeof(cfg.background));
+    } else if (strcasecmp(key, "autoboot") == 0) {
+        if (val[0] == '\0' || strcasecmp(val, "none") == 0) {
+            cfg.autoboot[0] = '\0';
+        } else {
+            romfs_mgr_build_api_path(val, cfg.autoboot, sizeof(cfg.autoboot));
+        }
+    } else if (strcasecmp(key, "autoboot_delay_ms") == 0) {
+        long parsed = strtol(val, NULL, 10);
+        if (parsed > 0) {
+            cfg.autoboot_delay_ms = clamp_delay_ms((uint32_t)parsed);
+        }
+    } else if (strcasecmp(key, "resolution") == 0) {
+        cfg.resolution = res_from_key(val);
+    } else if (strcasecmp(key, "ui_opacity") == 0) {
+        cfg.ui_opacity = clamp_pct(strtol(val, NULL, 10));
+    } else if (strcasecmp(key, "led_r") == 0) {
+        cfg.led_r = clamp_pct(strtol(val, NULL, 10));
+    } else if (strcasecmp(key, "led_g") == 0) {
+        cfg.led_g = clamp_pct(strtol(val, NULL, 10));
+    } else if (strcasecmp(key, "led_b") == 0) {
+        cfg.led_b = clamp_pct(strtol(val, NULL, 10));
+    }
+}
+
+bool config_load(void)
+{
+    config_init_defaults();
+
+    if (!romfs_mgr_is_ready()) {
+        return false;
+    }
+
+    romfs_file file;
+    uint32_t err = romfs_open_path(CONFIG_FILE_PATH, &file, NULL);
+    if (err != ROMFS_NOERR) {
+        syslog(LOG_INFO, "config: %s not found, using defaults", CONFIG_FILE_PATH);
+        return false;
+    }
+
+    uint32_t size = file.entry.size;
+    if (size >= sizeof(cfg_io_buffer)) {
+        size = sizeof(cfg_io_buffer) - 1;
+    }
+
+    uint32_t read_bytes = romfs_read_file(cfg_io_buffer, size, &file);
+    romfs_close_file(&file);
+    cfg_io_buffer[read_bytes] = '\0';
+
+    char *cursor = (char *)cfg_io_buffer;
+    while (*cursor) {
+        char *eol = cursor;
+        while (*eol && *eol != '\n' && *eol != '\r') {
+            eol++;
+        }
+        char saved = *eol;
+        *eol = '\0';
+        parse_config_line(cursor);
+        if (saved == '\0') {
+            break;
+        }
+        cursor = eol + 1;
+        while (*cursor == '\n' || *cursor == '\r') {
+            cursor++;
+        }
+    }
+
+    cfg_dirty = false;
+    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u bg='%s' auto='%s'",
+           config_save_type_key(cfg.default_save_idx), res_to_key(cfg.resolution),
+           cfg.ui_opacity, cfg.led_r, cfg.led_g, cfg.led_b, cfg.background, cfg.autoboot);
+    return true;
+}
+
+bool config_save(void)
+{
+    if (!cfg_dirty) {
+        return true;
+    }
+    if (!romfs_mgr_is_ready()) {
+        return false;
+    }
+
+    char out_buf[1024];
+    int len = snprintf(out_buf, sizeof(out_buf),
+                       "# n64cart-manager configuration\n"
+                       "default_save=%s\n"
+                       "background=%s\n"
+                       "autoboot=%s\n"
+                       "autoboot_delay_ms=%lu\n"
+                       "resolution=%s\n"
+                       "ui_opacity=%u\n"
+                       "led_r=%u\n"
+                       "led_g=%u\n"
+                       "led_b=%u\n",
+                       config_save_type_key(cfg.default_save_idx),
+                       cfg.background,
+                       cfg.autoboot,
+                       (unsigned long)cfg.autoboot_delay_ms,
+                       res_to_key(cfg.resolution),
+                       (unsigned)cfg.ui_opacity,
+                       (unsigned)cfg.led_r,
+                       (unsigned)cfg.led_g,
+                       (unsigned)cfg.led_b);
+    if (len <= 0 || (size_t)len >= sizeof(out_buf)) {
+        syslog(LOG_ERR, "config: formatted buffer overflow");
+        return false;
+    }
+
+    romfs_delete_path(CONFIG_FILE_PATH);
+
+    romfs_file file;
+    uint32_t err = romfs_create_path(CONFIG_FILE_PATH, &file, ROMFS_MODE_READWRITE,
+                                     ROMFS_TYPE_MISC, cfg_io_buffer, false);
+    if (err != ROMFS_NOERR) {
+        syslog(LOG_ERR, "config: create failed (%s)", romfs_strerror(err));
+        return false;
+    }
+
+    uint32_t wrote = romfs_write_file(out_buf, (uint32_t)len, &file);
+    uint32_t write_err = file.err;
+    uint32_t close_err = romfs_close_file(&file);
+    if (wrote != (uint32_t)len || write_err != ROMFS_NOERR || close_err != ROMFS_NOERR) {
+        syslog(LOG_ERR, "config: write/close failed (wrote=%lu/%d err=%s/%s)",
+               (unsigned long)wrote, len, romfs_strerror(write_err), romfs_strerror(close_err));
+        romfs_delete_path(CONFIG_FILE_PATH);
+        return false;
+    }
+
+    cfg_dirty = false;
+    syslog(LOG_INFO, "config: saved %s (%d bytes)", CONFIG_FILE_PATH, len);
+    return true;
+}
+
+bool config_is_dirty(void)
+{
+    return cfg_dirty;
+}
+
+const manager_config_t *config_get(void)
+{
+    return &cfg;
+}
+
+void config_restore(const manager_config_t *snapshot)
+{
+    if (!snapshot) {
+        return;
+    }
+    cfg = *snapshot;
+    cfg_dirty = false;
+    config_apply_led(cfg.led_r, cfg.led_g, cfg.led_b);
+}
+
+void config_set_default_save(int idx)
+{
+    if (idx < 0 || idx >= config_save_type_count()) {
+        return;
+    }
+    if (cfg.default_save_idx != idx) {
+        cfg.default_save_idx = idx;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_background(const char *path)
+{
+    char norm[CONFIG_PATH_MAX];
+    normalize_config_path(path, norm, sizeof(norm));
+    if (strcmp(cfg.background, norm) != 0) {
+        romfs_mgr_safe_copy(cfg.background, sizeof(cfg.background), norm);
+        cfg_dirty = true;
+    }
+}
+
+void config_set_autoboot(const char *path)
+{
+    char norm[CONFIG_PATH_MAX];
+    if (!path || path[0] == '\0' || strcasecmp(path, "none") == 0) {
+        norm[0] = '\0';
+    } else {
+        romfs_mgr_build_api_path(path, norm, sizeof(norm));
+    }
+    if (strcmp(cfg.autoboot, norm) != 0) {
+        romfs_mgr_safe_copy(cfg.autoboot, sizeof(cfg.autoboot), norm);
+        cfg_dirty = true;
+    }
+}
+
+void config_set_autoboot_delay_ms(uint32_t delay_ms)
+{
+    uint32_t clamped = clamp_delay_ms(delay_ms);
+    if (cfg.autoboot_delay_ms != clamped) {
+        cfg.autoboot_delay_ms = clamped;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_resolution(config_res_t res)
+{
+    if (!is_memory_expanded() && res == CONFIG_RES_640x480) {
+        res = CONFIG_RES_320x240;
+    }
+    if (cfg.resolution != res) {
+        cfg.resolution = res;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_ui_opacity(uint8_t opacity_pct)
+{
+    uint8_t clamped = clamp_pct(opacity_pct);
+    if (cfg.ui_opacity != clamped) {
+        cfg.ui_opacity = clamped;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct)
+{
+    uint8_t r = clamp_pct(r_pct);
+    uint8_t g = clamp_pct(g_pct);
+    uint8_t b = clamp_pct(b_pct);
+    if (cfg.led_r != r || cfg.led_g != g || cfg.led_b != b) {
+        cfg.led_r = r;
+        cfg.led_g = g;
+        cfg.led_b = b;
+        cfg_dirty = true;
+    }
+    config_apply_led(r, g, b);
+}

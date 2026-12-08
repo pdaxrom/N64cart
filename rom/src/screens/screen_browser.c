@@ -1,0 +1,554 @@
+/**
+ * Copyright (c) 2022-2026 sashz /pdaXrom.org/
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+
+#include <libdragon.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "syslog.h"
+#include "core/config.h"
+#include "core/romfs_mgr.h"
+#include "core/rom_loader.h"
+#include "core/rtc_util.h"
+#include "screens/screen_browser.h"
+#include "screens/screen_settings.h"
+#include "screens/screen_viewer.h"
+#include "ui/ui_core.h"
+#include "ui/ui_input.h"
+#include "ui/ui_list.h"
+#include "ui/ui_msgbox.h"
+#include "ui/ui_popup.h"
+#include "ui/ui_textbox.h"
+#include "ui/ui_theme.h"
+#include "ui/ui_window.h"
+
+#define BROWSER_VISIBLE_ROWS  12
+#define BROWSER_ROW_H         12
+
+static void loader_status_cb(const char *message, void *user_data)
+{
+    (void)user_data;
+    ui_msgbox_status_show("Loading ROM", message);
+}
+
+static void browser_row_cb(int index, char *left_buf, size_t left_size,
+                           char *right_buf, size_t right_size,
+                           uint32_t *fg_color, void *user_data)
+{
+    (void)user_data;
+    const file_entry_t *e = romfs_mgr_file_at(index);
+    if (!e) {
+        return;
+    }
+
+    const manager_config_t *cfg = config_get();
+
+    if (e->is_parent) {
+        romfs_mgr_safe_copy(left_buf, left_size, "..");
+        romfs_mgr_safe_copy(right_buf, right_size, "<UP>");
+        *fg_color = UI_COL_TEXT_ACCENT;
+        return;
+    }
+
+    if (e->is_dir) {
+        snprintf(left_buf, left_size, "%s/", e->name);
+        romfs_mgr_safe_copy(right_buf, right_size, "<DIR>");
+        *fg_color = UI_COL_TEXT_DIR;
+        return;
+    }
+
+    bool is_autoboot = (cfg->autoboot[0] != '\0' && strcmp(cfg->autoboot, e->path) == 0);
+    if (is_autoboot) {
+        snprintf(left_buf, left_size, "* %s", e->name);
+    } else {
+        romfs_mgr_safe_copy(left_buf, left_size, e->name);
+    }
+
+    romfs_mgr_human_size((double)e->size, right_buf, right_size);
+
+    if (e->kind == FILE_KIND_IMAGE) {
+        *fg_color = UI_COL_TEXT_IMG;
+    } else if (is_autoboot) {
+        *fg_color = UI_COL_TEXT_ACCENT;
+    } else if (e->kind == FILE_KIND_OTHER) {
+        *fg_color = UI_COL_TEXT_DIM;
+    } else {
+        *fg_color = UI_COL_TEXT;
+    }
+}
+
+static void show_file_info(const file_entry_t *e)
+{
+    if (!e || e->is_parent) {
+        return;
+    }
+
+    char size_str[24];
+    char line_name[ROMFS_MAX_NAME_LEN + 8];
+    char line_path[ROMFS_MGR_PATH_MAX + 8];
+    char line_type[48];
+    char line_size[64];
+
+    const char *kind_str = "File";
+    switch (e->kind) {
+    case FILE_KIND_DIR:     kind_str = "Directory"; break;
+    case FILE_KIND_N64_ROM: kind_str = "N64 ROM"; break;
+    case FILE_KIND_EMU_ROM: kind_str = "Emulator ROM"; break;
+    case FILE_KIND_IMAGE:   kind_str = "Image"; break;
+    default:                kind_str = "Data File"; break;
+    }
+
+    snprintf(line_name, sizeof(line_name), "Name: %s", e->name);
+    snprintf(line_path, sizeof(line_path), "Path: %s", e->path);
+    snprintf(line_type, sizeof(line_type), "Type: %s", kind_str);
+    if (e->is_dir) {
+        snprintf(line_size, sizeof(line_size), "Size: <DIR>");
+    } else {
+        romfs_mgr_human_size((double)e->size, size_str, sizeof(size_str));
+        snprintf(line_size, sizeof(line_size), "Size: %s (%lu B)", size_str, (unsigned long)e->size);
+    }
+
+    const char *lines[] = { line_name, line_path, line_type, line_size };
+    ui_msgbox_lines("File Info", lines, 4);
+}
+
+static void launch_selected_file(const file_entry_t *e, ui_list_t *list)
+{
+    if (!e) {
+        return;
+    }
+
+    if (e->is_parent) {
+        if (romfs_mgr_leave_dir()) {
+            romfs_mgr_refresh();
+            ui_list_set_count(list, romfs_mgr_file_count());
+            ui_list_select(list, 0);
+        }
+        return;
+    }
+
+    if (e->is_dir) {
+        if (romfs_mgr_enter_dir(e->name)) {
+            romfs_mgr_refresh();
+            ui_list_set_count(list, romfs_mgr_file_count());
+            ui_list_select(list, 0);
+        }
+        return;
+    }
+
+    if (e->kind == FILE_KIND_IMAGE) {
+        screen_viewer_open(e->path);
+        romfs_mgr_refresh();
+        ui_list_set_count(list, romfs_mgr_file_count());
+        return;
+    }
+
+    if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
+        ui_msgbox_status_show("Loading ROM", e->name);
+        const char *err = rom_loader_launch(e->path, loader_status_cb, NULL);
+        if (err) {
+            ui_msgbox_error("Launch Failed", err, e->name);
+        }
+        return;
+    }
+
+    show_file_info(e);
+}
+
+static void save_config_with_status(void)
+{
+    if (!config_is_dirty()) {
+        return;
+    }
+    ui_msgbox_status_show("Settings", "Saving /n64cart.cfg...");
+    if (!config_save()) {
+        ui_msgbox_error("Config Error", "Failed to save /n64cart.cfg", NULL);
+    }
+}
+
+enum {
+    ACT_OPEN = 1,
+    ACT_SET_BG,
+    ACT_SET_AUTOBOOT,
+    ACT_CLEAR_AUTOBOOT,
+    ACT_INFO,
+    ACT_RENAME,
+    ACT_DELETE,
+    ACT_NEW_FOLDER,
+};
+
+static void open_context_menu(const file_entry_t *e, ui_list_t *list)
+{
+    const char *labels[10];
+    int actions[10];
+    int count = 0;
+
+    const manager_config_t *cfg = config_get();
+    bool has_entry = (e != NULL && !e->is_parent);
+
+    if (has_entry) {
+        if (e->is_dir) {
+            labels[count] = "Open Folder";
+            actions[count++] = ACT_OPEN;
+        } else if (e->kind == FILE_KIND_IMAGE) {
+            labels[count] = "View Image";
+            actions[count++] = ACT_OPEN;
+            labels[count] = "Set as Background";
+            actions[count++] = ACT_SET_BG;
+        } else if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
+            labels[count] = "Run ROM";
+            actions[count++] = ACT_OPEN;
+            if (strcmp(cfg->autoboot, e->path) == 0) {
+                labels[count] = "Clear Autoboot";
+                actions[count++] = ACT_CLEAR_AUTOBOOT;
+            } else {
+                labels[count] = "Set as Autoboot";
+                actions[count++] = ACT_SET_AUTOBOOT;
+            }
+        }
+
+        labels[count] = "File Info";
+        actions[count++] = ACT_INFO;
+
+#ifndef NO_FILE_DELETION
+        labels[count] = "Rename";
+        actions[count++] = ACT_RENAME;
+        labels[count] = e->is_dir ? "Delete Folder" : "Delete File";
+        actions[count++] = ACT_DELETE;
+#endif
+    }
+
+#ifndef NO_FILE_DELETION
+    labels[count] = "New Folder";
+    actions[count++] = ACT_NEW_FOLDER;
+#endif
+
+    if (count == 0) {
+        return;
+    }
+
+    const char *menu_title = has_entry ? e->name : "Folder Actions";
+    int pick = ui_popup_run(menu_title, labels, count);
+    if (pick < 0 || pick >= count) {
+        return;
+    }
+
+    switch (actions[pick]) {
+    case ACT_OPEN:
+        launch_selected_file(e, list);
+        break;
+
+    case ACT_SET_BG:
+        config_set_background(e->path);
+        save_config_with_status();
+        ui_msgbox_status_show("Background", "Loading wallpaper...");
+        ui_bg_reload();
+        ui_msgbox_info("Background", "Background updated!", e->name);
+        break;
+
+    case ACT_SET_AUTOBOOT:
+        config_set_autoboot(e->path);
+        save_config_with_status();
+        ui_msgbox_info("Autoboot", "Autoboot ROM set to:", e->name);
+        break;
+
+    case ACT_CLEAR_AUTOBOOT:
+        config_set_autoboot("");
+        save_config_with_status();
+        ui_msgbox_info("Autoboot", "Autoboot disabled.", NULL);
+        break;
+
+    case ACT_INFO:
+        show_file_info(e);
+        break;
+
+#ifndef NO_FILE_DELETION
+    case ACT_RENAME: {
+        char new_name[ROMFS_MAX_NAME_LEN];
+        romfs_mgr_safe_copy(new_name, sizeof(new_name), e->name);
+        if (ui_input_text("Rename", new_name, sizeof(new_name))) {
+            char old_path[ROMFS_MGR_PATH_MAX];
+            romfs_mgr_safe_copy(old_path, sizeof(old_path), e->path);
+
+            uint32_t err = romfs_mgr_rename_entry(e, new_name);
+            if (err != ROMFS_NOERR) {
+                ui_msgbox_error("Rename Failed", romfs_strerror(err), NULL);
+            } else {
+                char new_rel[ROMFS_MGR_PATH_MAX];
+                char new_api[ROMFS_MGR_PATH_MAX];
+                romfs_mgr_build_entry_path(new_name, new_rel, sizeof(new_rel));
+                romfs_mgr_build_api_path(new_rel, new_api, sizeof(new_api));
+
+                if (strcmp(cfg->autoboot, old_path) == 0) {
+                    config_set_autoboot(new_api);
+                }
+                if (strcmp(cfg->background, old_path) == 0) {
+                    config_set_background(new_api);
+                }
+                save_config_with_status();
+                ui_list_set_count(list, romfs_mgr_file_count());
+            }
+        }
+        break;
+    }
+
+    case ACT_DELETE: {
+        const char *q = e->is_dir ? "Delete this folder?" : "Delete this file?";
+        if (ui_msgbox_confirm("Confirm Delete", q, e->name)) {
+            char old_path[ROMFS_MGR_PATH_MAX];
+            romfs_mgr_safe_copy(old_path, sizeof(old_path), e->path);
+
+            uint32_t err = romfs_mgr_delete_entry(e);
+            if (err == ROMFS_ERR_DIR_NOT_EMPTY) {
+                ui_msgbox_error("Delete Failed", "Directory is not empty!", NULL);
+            } else if (err != ROMFS_NOERR) {
+                ui_msgbox_error("Delete Failed", romfs_strerror(err), NULL);
+            } else {
+                bool bg_affected = false;
+                if (strcmp(cfg->autoboot, old_path) == 0) {
+                    config_set_autoboot("");
+                }
+                if (strcmp(cfg->background, old_path) == 0) {
+                    config_set_background("");
+                    bg_affected = true;
+                }
+                save_config_with_status();
+                if (bg_affected) {
+                    ui_bg_reload();
+                }
+                ui_list_set_count(list, romfs_mgr_file_count());
+            }
+        }
+        break;
+    }
+
+    case ACT_NEW_FOLDER: {
+        char folder_name[ROMFS_MAX_NAME_LEN];
+        folder_name[0] = '\0';
+        if (ui_input_text("New Folder", folder_name, sizeof(folder_name))) {
+            uint32_t err = romfs_mgr_create_dir(folder_name);
+            if (err != ROMFS_NOERR) {
+                ui_msgbox_error("Create Folder Failed", romfs_strerror(err), NULL);
+            } else {
+                ui_list_set_count(list, romfs_mgr_file_count());
+            }
+        }
+        break;
+    }
+#endif
+    }
+}
+
+static void draw_status_header(display_context_t disp, const ui_window_t *win)
+{
+    int cx = ui_window_content_x(win);
+    int cy = ui_window_content_y(win);
+    int cw = ui_window_content_w(win);
+
+    char free_buf[24];
+    char free_line[32];
+    romfs_mgr_human_size((double)romfs_mgr_free_bytes(), free_buf, sizeof(free_buf));
+    snprintf(free_line, sizeof(free_line), "Free:%s", free_buf);
+
+    char path_line[ROMFS_MGR_PATH_MAX + 8];
+    const char *cur = romfs_mgr_current_path();
+    if (cur[0] == '\0') {
+        snprintf(path_line, sizeof(path_line), "Path: /");
+    } else {
+        snprintf(path_line, sizeof(path_line), "Path: /%s", cur);
+    }
+
+    int free_w = (int)strlen(free_line) * UI_FONT_W + 6;
+    ui_draw_text_clipped(disp, cx, cy, cw - free_w, UI_FONT_H + 2, 0, path_line, UI_COL_TEXT);
+    ui_draw_text_right(disp, cx + cw, cy, free_line, UI_COL_TEXT_DIM);
+
+    const manager_config_t *cfg = config_get();
+    char save_line[32];
+    snprintf(save_line, sizeof(save_line), "Save:%s", config_save_type_label(cfg->default_save_idx));
+
+    char auto_line[32];
+    if (cfg->autoboot[0] != '\0') {
+        char short_name[14];
+        romfs_mgr_safe_copy(short_name, sizeof(short_name), romfs_mgr_basename(cfg->autoboot));
+        snprintf(auto_line, sizeof(auto_line), "Auto:%s", short_name);
+    } else {
+        snprintf(auto_line, sizeof(auto_line), "Auto:Off");
+    }
+
+    ui_draw_text(disp, cx, cy + 11, save_line, UI_COL_TEXT_DIM);
+    ui_draw_text_right(disp, cx + cw, cy + 11, auto_line,
+                       cfg->autoboot[0] != '\0' ? UI_COL_TEXT_ACCENT : UI_COL_TEXT_DIM);
+
+    ui_draw_box(disp, win->x + 1, cy + 22, win->w - 2, 1, UI_COL_DIVIDER);
+}
+
+static void show_controls_help(void)
+{
+    static const char help_text[] =
+        "# File Browser\n"
+        "{y}D-Pad U/D{w}  Move selection\n"
+        "{y}L / R{w}      Page up / down\n"
+        "{y}A{w}          Open folder, run ROM or view image\n"
+        "{y}B{w}          Go to parent folder\n"
+        "{y}Start/C-D{w}  File & folder context menu\n"
+        "{y}Z{w}          Open Settings\n"
+        "{y}C-Up{w}       Show this Controls Help\n"
+        "{y}C-Left{w}     Hide/show UI (view wallpaper)\n"
+        "\n"
+        "# Context Menu (Start / C-Down)\n"
+        "{c}ROM files:{w} Run, Set/Clear Autoboot, File Info, Rename, Delete.\n"
+        "{g}Images:{w}    View Image, Set as Background, File Info, Rename, Delete.\n"
+        "{c}Folders:{w}   Open, New Folder, Rename, Delete empty folder.\n"
+        "\n"
+        "# Settings Window (Z)\n"
+        "{y}D-Pad L/R{w}  Adjust value directly\n"
+        "{y}A{w}          Edit / open sub-dialog\n"
+        "{y}B{w}          {g}Save{w} settings & return\n"
+        "{y}Z{w}          {r}Cancel{w} & exit without saving\n"
+        "\n"
+        "# Image Viewer\n"
+        "{y}A / Start{w}  Options (Set as Background)\n"
+        "{y}C-L / Z{w}    Toggle bottom hint bar\n"
+        "{y}B{w}          Return to browser\n"
+        "\n"
+        "# Autoboot\n"
+        "On power-on, hold or press {y}B{w} during countdown to cancel autoboot, or {y}A{w} to launch immediately.\n"
+        "{d}Pressing Reset on console always returns to manager after saving game data.{w}\n"
+        "---\n"
+        "{d}Config file: /n64cart.cfg{w}\n";
+
+    ui_textbox_show("Controls & Help", help_text);
+}
+
+void screen_browser_run(void)
+{
+    ui_list_t list;
+    ui_list_init(&list, romfs_mgr_file_count(), BROWSER_VISIBLE_ROWS);
+
+    bool hide_ui = false;
+    char rtc_hdr[24] = { 0 };
+    char prev_rtc_hdr[24] = { 0 };
+
+    ui_window_t win = {
+        .x = 16,
+        .y = 14,
+        .w = 288,
+        .h = 212,
+        .title = "N64CART MANAGER",
+        .title_right = rtc_hdr,
+        .footer = "A:Open St:Menu Z:Settings C-U:Help",
+    };
+
+    int list_x = ui_window_content_x(&win);
+    int list_y = ui_window_content_y(&win) + 25;
+    int list_w = ui_window_content_w(&win);
+
+    ui_dirty_all();
+
+    while (1) {
+        ui_input_t in;
+        bool reloaded = false;
+        ui_poll_events(&in, &reloaded);
+
+        if (reloaded) {
+            ui_list_set_count(&list, romfs_mgr_file_count());
+            ui_dirty_all();
+        }
+
+        if (hide_ui) {
+            if (in.pressed.c_left || in.pressed.b || in.pressed.a || in.pressed.start) {
+                hide_ui = false;
+                ui_dirty_all();
+            } else if (ui_dirty_is_view_pending()) {
+                ui_frame_t frame;
+                if (ui_render_begin(&frame)) {
+                    ui_draw_bg(frame.disp);
+                    ui_render_end(&frame);
+                }
+            }
+            continue;
+        }
+
+        /* Update RTC title once per minute */
+        rtc_tm_t tm;
+        rtc_get_tm(&tm);
+        rtc_format_short(&tm, rtc_hdr, sizeof(rtc_hdr));
+        if (strcmp(rtc_hdr, prev_rtc_hdr) != 0) {
+            romfs_mgr_safe_copy(prev_rtc_hdr, sizeof(prev_rtc_hdr), rtc_hdr);
+            ui_dirty_add(win.x + win.w - 140, win.y + 1, 139, 16);
+        }
+
+        /* Handle list navigation (marks only 2 rows dirty when not paging!) */
+        ui_list_handle_input_dirty(&list, &in, list_x, list_y, list_w, BROWSER_ROW_H);
+
+        /* Advance marquee for selected long filename (marks only 1 row dirty when moving!) */
+        ui_list_step_marquee(&list, list_x, list_y, list_w, BROWSER_ROW_H, browser_row_cb, NULL);
+
+        /* Handle actions */
+        if (in.pressed.c_left) {
+            hide_ui = true;
+            ui_dirty_all();
+            continue;
+        }
+
+        if (in.pressed.c_up) {
+            show_controls_help();
+            ui_dirty_all();
+            continue;
+        }
+
+        if (in.pressed.z) {
+            screen_settings_open();
+            romfs_mgr_refresh();
+            ui_list_set_count(&list, romfs_mgr_file_count());
+            ui_dirty_all();
+            continue;
+        }
+
+        if (in.pressed.b && romfs_mgr_dir_depth() > 0) {
+            if (romfs_mgr_leave_dir()) {
+                romfs_mgr_refresh();
+                ui_list_set_count(&list, romfs_mgr_file_count());
+                ui_list_select(&list, 0);
+                ui_dirty_all();
+            }
+            continue;
+        }
+
+        const file_entry_t *sel = romfs_mgr_file_at(list.selected);
+
+        if (in.pressed.a) {
+            launch_selected_file(sel, &list);
+            ui_dirty_all();
+            continue;
+        }
+
+        if (in.pressed.start || in.pressed.c_down) {
+            open_context_menu(sel, &list);
+            romfs_mgr_refresh();
+            ui_list_set_count(&list, romfs_mgr_file_count());
+            ui_dirty_all();
+            continue;
+        }
+
+        /* Render ONLY if something actually changed */
+        if (ui_dirty_is_view_pending()) {
+            ui_frame_t frame;
+            if (ui_render_begin(&frame)) {
+                if (frame.full_redraw) {
+                    ui_window_draw_root(frame.disp, &win);
+                    draw_status_header(frame.disp, &win);
+                } else if (ui_render_rect_dirty(&frame, win.x + win.w - 140, win.y + 1, 139, 16)) {
+                    ui_window_redraw_title_right(frame.disp, &win, 140);
+                }
+
+                ui_list_draw_partial(&frame, &win, &list, list_x, list_y, list_w, BROWSER_ROW_H,
+                                     browser_row_cb, NULL);
+                ui_render_end(&frame);
+            }
+        }
+    }
+}

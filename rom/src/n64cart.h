@@ -33,6 +33,8 @@
 
 #define N64CART_USBCFG		0x1fd01020
 #define N64CART_RTC		0x1fd01024
+#define N64CART_FW_VER		0x1fd01028
+#define N64CART_FW_HASH		0x1fd0102c
 
 #define N64CART_USB_IRQ		0x8000
 #define N64CART_USB_BSWAP32 0x0080
@@ -81,6 +83,8 @@ uint16_t flash_read16(uint32_t addr);
 uint32_t flash_read32(uint32_t addr);
 
 uint32_t n64cart_fw_size(void);
+uint32_t n64cart_fw_version(void);
+uint32_t n64cart_fw_hash(void);
 
 void n64cart_sram_lock(void);
 void n64cart_sram_unlock(void);

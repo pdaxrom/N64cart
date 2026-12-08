@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define MANAGER_VERSION_STR "2.0"
+
 struct flash_chip {
     uint8_t mf;
     uint16_t id;

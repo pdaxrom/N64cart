@@ -146,6 +146,7 @@ add_custom_command(OUTPUT n64cart-icon.h
 target_include_directories(${ELF_NAME}
     PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/inc
+    ${CMAKE_CURRENT_LIST_DIR}/src
     # Add extra includes from libs here:
     #${LIBDRAGON_INCLUDE_DIRS}
     #${FATFS_INCLUDE_DIRS}

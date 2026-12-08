@@ -218,6 +218,24 @@ uint32_t n64cart_fw_size(void)
     return io_read(N64CART_FW_SIZE);
 }
 
+uint32_t n64cart_fw_version(void)
+{
+    uint32_t v = pi_io_read(N64CART_FW_VER);
+    if (v == 0xdeadbeefu || v == 0u || v > 0xffffu) {
+        return 0;
+    }
+    return v;
+}
+
+uint32_t n64cart_fw_hash(void)
+{
+    uint32_t h = pi_io_read(N64CART_FW_HASH);
+    if (h == 0xdeadbeefu) {
+        return 0;
+    }
+    return h;
+}
+
 void n64cart_sram_lock(void)
 {
     uint32_t ctrl = io_read(N64CART_SYS_CTRL);
