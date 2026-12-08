@@ -1,1 +1,10 @@
+/build-all/
 /build-romfs-tests/
+/build-case/
+/build-pi-rom/
+/build-save-rom/
+/build*/
+.DS_Store
+/hw/*.pro
+/hw/*.job
+/hw/*.*#*
