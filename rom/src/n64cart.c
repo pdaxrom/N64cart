@@ -264,6 +264,17 @@ void n64cart_fram_mode(void)
     io_write(N64CART_SYS_CTRL, ctrl);
 }
 
+void n64cart_sram_256k(bool enable)
+{
+    uint32_t ctrl = io_read(N64CART_SYS_CTRL);
+    if (enable) {
+        ctrl |= N64CART_SRAM_256K;
+    } else {
+        ctrl &= ~N64CART_SRAM_256K;
+    }
+    io_write(N64CART_SYS_CTRL, ctrl);
+}
+
 void n64cart_eeprom_16kbit(bool enable)
 {
     uint32_t ctrl = io_read(N64CART_SYS_CTRL);

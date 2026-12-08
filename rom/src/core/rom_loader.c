@@ -132,6 +132,7 @@ void rom_loader_flush_warm_save(rom_loader_status_cb_t on_status, void *user_dat
 
     io_write(N64CART_RMRAM, 0);
     n64cart_sram_lock();
+    n64cart_sram_256k(false);
     n64cart_eeprom_16kbit(true);
 
     if (!save_addr || save_size <= 0 || !save_name[0]) {
@@ -433,11 +434,15 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
 
     if (save_type == 5 || (save_type == 0 && default_save == 5)) {
         syslog(LOG_INFO, "switch to Flash RAM mode");
+        n64cart_sram_256k(false);
         n64cart_fram_mode();
-    } else if (save_type == 0 && default_save == 3) {
-        n64cart_eeprom_16kbit(false);
-    } else if (save_type == 0 && default_save == 4) {
-        n64cart_eeprom_16kbit(true);
+    } else {
+        n64cart_sram_256k(save_type == 1 || (save_type == 0 && default_save == 1));
+        if (save_type == 0 && default_save == 3) {
+            n64cart_eeprom_16kbit(false);
+        } else if (save_type == 0 && default_save == 4) {
+            n64cart_eeprom_16kbit(true);
+        }
     }
 
     OS_INFO->tv_type = get_tv_type();

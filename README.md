@@ -68,7 +68,7 @@ The [romfs](fw/romfs) filesystem maps the sectors of stored files into a contigu
 - A UART port accessible from the N64 (not available on PicoCart64-lite)
 - USB passthrough to the N64
 - Emulation of 4/16 Kbit EEPROM
-- Emulation of 256 Kbit / 768 Kbit / 1 Mbit SRAM (note: bank 0 uses a 128 KB address mask to support 256 Kbit, 768 Kbit, and linear 1 Mbit SRAM without a separate size flag, so 256 Kbit SRAM is not mirrored at `0x08008000..0x0801FFFF`)
+- Emulation of 256 Kbit / 768 Kbit / 1 Mbit SRAM (with 32 KB address mirroring in 256 Kbit mode via `SYS_CTRL` `SRAM_256K`)
 - Emulation of 1 Mbit FlashRAM (MX29L1100)
 - Emulation of Joybus RTC (auto-synced from host via `usb-romfs` / `ROMFS Manager` or set manually in ROM Manager; persists across warm/watchdog reboots while powered and resets on full power-off)
 - On-console ROM Manager (v2) with file/folder browser, built-in image and text viewers, autoboot, configurable resolution, window opacity, and RGB LED control
@@ -117,6 +117,7 @@ LED_RGB|0x00ffffff|-W|PCB v3 only
 Function|Bit mask|Mode
 --------|--------|----
 EEPROM_16KBIT|0x1000|RW
+SRAM_256K|0x400|RW
 FRAM_MODE|0x200|RW
 SRAM_UNLOCK|0x100|RW
 FLASH_MODE_QUAD|0x10|RW

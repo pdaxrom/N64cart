@@ -27,6 +27,7 @@
 // 0x0010 - enable qspi
 // 0x0100 - unlock sram access
 // 0x0200 - enable flash ram mode
+// 0x0400 - enable 256Kbit (32 KB) SRAM mirroring
 // 0x1000 - enable 16Kbit eeprom
 //
 uint16_t sys64_ctrl_reg = 0x11;
@@ -662,12 +663,15 @@ void n64_pi(void)
                         }
                     } while (true);
                 } else {
-                    /* Note: bank 0 uses the 128 KB mask so 256K/768K/1M SRAM all work
-                     * without a separate size bit in sys64_ctrl_reg (256K SRAM is not
-                     * mirrored at 0x08008000..0x0801FFFF). */
+                    /* Bank 0 (0x08000000..0x0803FFFF) mirrors to 32 KB when SRAM_256K (0x400)
+                     * is set, and spans 128 KB otherwise. Higher banks (0x08040000+) stay in
+                     * their own 32 KB slices so cartridge probes (e.g. libdragon rtc_init()
+                     * writing 0x1234 to 0x08040020) never clobber 256K SRAM bank 0. */
                     uint32_t bank = (last_addr >> 18) & 0x3;
                     uint32_t sram_base = bank ? (bank << 14) : 0;
-                    uint32_t sram_mask = bank ? ((SRAM_256KBIT_SIZE >> 1) - 1) : ((SRAM_1MBIT_SIZE >> 1) - 1);
+                    uint32_t sram_mask = (bank || (sys64_ctrl_reg & 0x400))
+                        ? ((SRAM_256KBIT_SIZE >> 1) - 1)
+                        : ((SRAM_1MBIT_SIZE >> 1) - 1);
                     sram_address = (last_addr >> 1) & sram_mask;
                     uint32_t next_word = sram_16[sram_base | sram_address];
                     do {

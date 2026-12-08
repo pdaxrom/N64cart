@@ -21,6 +21,7 @@
 #define N64CART_SSI_DR0		0x1fd01014
 
 #define N64CART_EEPROM_16KBIT	0x1000
+#define N64CART_SRAM_256K	0x400
 #define N64CART_FRAM_MODE	0x200
 #define N64CART_SRAM_UNLOCK	0x100
 #define N64CART_FLASH_MODE_QUAD	0x10
@@ -91,6 +92,7 @@ void n64cart_sram_unlock(void);
 
 void n64cart_sram_mode(void);
 void n64cart_fram_mode(void);
+void n64cart_sram_256k(bool enable);
 
 void n64cart_eeprom_16kbit(bool enable);
 bool n64cart_is_eeprom_16kbit(void);
