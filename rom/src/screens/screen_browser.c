@@ -5,8 +5,11 @@
  */
 
 #include <libdragon.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "../../../fw/romfs/romfs.h"
 
 #include "syslog.h"
 #include "core/config.h"
@@ -27,6 +30,7 @@
 
 #define BROWSER_VISIBLE_ROWS  12
 #define BROWSER_ROW_H         12
+#define TEXT_VIEW_MAX_BYTES   16384
 
 static void loader_status_cb(const char *message, void *user_data)
 {
@@ -71,6 +75,8 @@ static void browser_row_cb(int index, char *left_buf, size_t left_size,
 
     if (e->kind == FILE_KIND_IMAGE) {
         *fg_color = UI_COL_TEXT_IMG;
+    } else if (e->kind == FILE_KIND_TEXT) {
+        *fg_color = UI_COL_TEXT_DOC;
     } else if (is_autoboot) {
         *fg_color = UI_COL_TEXT_ACCENT;
     } else if (e->kind == FILE_KIND_OTHER) {
@@ -98,6 +104,7 @@ static void show_file_info(const file_entry_t *e)
     case FILE_KIND_N64_ROM: kind_str = "N64 ROM"; break;
     case FILE_KIND_EMU_ROM: kind_str = "Emulator ROM"; break;
     case FILE_KIND_IMAGE:   kind_str = "Image"; break;
+    case FILE_KIND_TEXT:    kind_str = "Text File"; break;
     default:                kind_str = "Data File"; break;
     }
 
@@ -113,6 +120,54 @@ static void show_file_info(const file_entry_t *e)
 
     const char *lines[] = { line_name, line_path, line_type, line_size };
     ui_msgbox_lines("File Info", lines, 4);
+}
+
+static void view_text_file(const file_entry_t *e)
+{
+    if (!e || e->is_dir || e->is_parent) {
+        return;
+    }
+
+    romfs_file file;
+    uint32_t err = romfs_open_path(e->path, &file, NULL);
+    if (err != ROMFS_NOERR) {
+        ui_msgbox_error("Open Failed", romfs_strerror(err), e->name);
+        return;
+    }
+
+    uint32_t total = file.entry.size;
+    if (total == 0) {
+        romfs_close_file(&file);
+        ui_textbox_show_plain(e->name, "(empty file)");
+        return;
+    }
+
+    bool truncated = total > TEXT_VIEW_MAX_BYTES;
+    uint32_t to_read = truncated ? TEXT_VIEW_MAX_BYTES : total;
+    char *buf = malloc((size_t)to_read + 64);
+    if (!buf) {
+        romfs_close_file(&file);
+        ui_msgbox_error("Text Viewer", "Not enough memory to open file", e->name);
+        return;
+    }
+
+    uint32_t got = romfs_read_file(buf, to_read, &file);
+    romfs_close_file(&file);
+
+    for (uint32_t i = 0; i < got; i++) {
+        if (buf[i] == '\0') {
+            buf[i] = ' ';
+        }
+    }
+    buf[got] = '\0';
+
+    if (truncated) {
+        snprintf(buf + got, 64, "\n\n[... truncated at %u KB ...]",
+                 (unsigned)(TEXT_VIEW_MAX_BYTES / 1024));
+    }
+
+    ui_textbox_show_plain(e->name, buf);
+    free(buf);
 }
 
 static void launch_selected_file(const file_entry_t *e, ui_list_t *list)
@@ -146,6 +201,11 @@ static void launch_selected_file(const file_entry_t *e, ui_list_t *list)
         return;
     }
 
+    if (e->kind == FILE_KIND_TEXT) {
+        view_text_file(e);
+        return;
+    }
+
     if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
         ui_msgbox_status_show("Loading ROM", e->name);
         const char *err = rom_loader_launch(e->path, loader_status_cb, NULL);
@@ -171,6 +231,7 @@ static void save_config_with_status(void)
 
 enum {
     ACT_OPEN = 1,
+    ACT_VIEW_TEXT,
     ACT_SET_BG,
     ACT_SET_AUTOBOOT,
     ACT_CLEAR_AUTOBOOT,
@@ -198,6 +259,9 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
             actions[count++] = ACT_OPEN;
             labels[count] = "Set as Background";
             actions[count++] = ACT_SET_BG;
+        } else if (e->kind == FILE_KIND_TEXT) {
+            labels[count] = "View Text";
+            actions[count++] = ACT_VIEW_TEXT;
         } else if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
             labels[count] = "Run ROM";
             actions[count++] = ACT_OPEN;
@@ -208,6 +272,9 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
                 labels[count] = "Set as Autoboot";
                 actions[count++] = ACT_SET_AUTOBOOT;
             }
+        } else {
+            labels[count] = "View as Text";
+            actions[count++] = ACT_VIEW_TEXT;
         }
 
         labels[count] = "File Info";
@@ -239,6 +306,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
     switch (actions[pick]) {
     case ACT_OPEN:
         launch_selected_file(e, list);
+        break;
+
+    case ACT_VIEW_TEXT:
+        view_text_file(e);
         break;
 
     case ACT_SET_BG:
@@ -391,7 +462,7 @@ static void show_controls_help(void)
         "# File Browser\n"
         "{y}D-Pad U/D{w}  Move selection\n"
         "{y}L / R{w}      Page up / down\n"
-        "{y}A{w}          Open folder, run ROM or view image\n"
+        "{y}A{w}          Open folder, run ROM, view image/text\n"
         "{y}B{w}          Go to parent folder\n"
         "{y}Start/C-D{w}  File & folder context menu\n"
         "{y}Z{w}          Open Settings\n"

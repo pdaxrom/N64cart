@@ -5,6 +5,7 @@
  */
 
 #include <stddef.h>
+#include <string.h>
 
 #include "core/config.h"
 #include "ui/ui_core.h"
@@ -47,7 +48,14 @@ static void draw_window_chrome(display_context_t disp, const ui_window_t *win, u
                          with_alpha(UI_COL_TITLE_BG, bar_alpha));
         ui_draw_box(disp, win->x + 1, win->y + 1 + WIN_TITLE_H, win->w - 2, 1, UI_COL_DIVIDER);
         if (win->title) {
-            ui_draw_text(disp, win->x + WIN_PAD_X, win->y + 5, win->title, UI_COL_TEXT);
+            int title_w = win->w - WIN_PAD_X * 2;
+            if (win->title_right && win->title_right[0]) {
+                title_w -= (int)strlen(win->title_right) * UI_FONT_W + 8;
+            }
+            if (title_w > 0) {
+                ui_draw_text_clipped(disp, win->x + WIN_PAD_X, win->y + 5,
+                                     title_w, UI_FONT_H + 2, 0, win->title, UI_COL_TEXT);
+            }
         }
         if (win->title_right) {
             ui_draw_text_right(disp, win->x + win->w - WIN_PAD_X, win->y + 5,

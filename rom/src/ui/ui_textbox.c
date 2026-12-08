@@ -13,7 +13,7 @@
 #include "ui/ui_theme.h"
 #include "ui/ui_window.h"
 
-#define TEXTBOX_MAX_LINES    160
+#define TEXTBOX_MAX_LINES    512
 #define TEXTBOX_LINE_BUF     96
 #define TEXTBOX_ROW_H        11
 #define TEXTBOX_VISIBLE_ROWS 14
@@ -48,7 +48,15 @@ static bool parse_color_tag(const char *p, uint32_t *color_out)
     }
 }
 
-static int layout_markup(const char *src, int max_cols)
+static char sanitize_char(unsigned char ch)
+{
+    if (ch >= 32 && ch <= 126) {
+        return (char)ch;
+    }
+    return '.';
+}
+
+static int layout_text(const char *src, int max_cols, bool parse_markup)
 {
     int count = 0;
     if (!src || max_cols < 8) {
@@ -62,9 +70,8 @@ static int layout_markup(const char *src, int max_cols)
             eol++;
         }
 
-        /* Check special line prefixes */
         size_t raw_len = (size_t)(eol - p);
-        if (raw_len == 3 && p[0] == '-' && p[1] == '-' && p[2] == '-') {
+        if (parse_markup && raw_len == 3 && p[0] == '-' && p[1] == '-' && p[2] == '-') {
             tb_lines[count].text[0] = '\0';
             tb_lines[count].kind = TB_LINE_DIVIDER;
             tb_lines[count].start_color = UI_COL_DIVIDER;
@@ -79,13 +86,12 @@ static int layout_markup(const char *src, int max_cols)
             uint32_t cur_col = UI_COL_TEXT;
             const char *line_p = p;
 
-            if (raw_len >= 2 && line_p[0] == '#' && line_p[1] == ' ') {
+            if (parse_markup && raw_len >= 2 && line_p[0] == '#' && line_p[1] == ' ') {
                 kind = TB_LINE_HEADING;
                 cur_col = UI_COL_TEXT_ACCENT;
                 line_p += 2;
             }
 
-            /* Word-wrap this paragraph while preserving inline {x} color tags */
             while (line_p < eol && count < TEXTBOX_MAX_LINES) {
                 tb_line_t *dst = &tb_lines[count];
                 dst->kind = kind;
@@ -101,12 +107,33 @@ static int layout_markup(const char *src, int max_cols)
 
                 while (scan < eol && out_len + 4 < TEXTBOX_LINE_BUF) {
                     uint32_t tag_col;
-                    if (scan + 2 < eol && parse_color_tag(scan, &tag_col)) {
+                    if (parse_markup && scan + 2 < eol && parse_color_tag(scan, &tag_col)) {
                         dst->text[out_len++] = scan[0];
                         dst->text[out_len++] = scan[1];
                         dst->text[out_len++] = scan[2];
                         run_col = tag_col;
                         scan += 3;
+                        continue;
+                    }
+
+                    if (*scan == '\t') {
+                        int spaces = 4 - (vis & 3);
+                        if (vis + spaces > max_cols) {
+                            if (last_space_scan && last_space_scan > line_p) {
+                                out_len = last_space_out;
+                                scan = last_space_scan + 1;
+                                run_col = last_space_col;
+                            }
+                            break;
+                        }
+                        last_space_scan = scan;
+                        last_space_out = out_len;
+                        last_space_col = run_col;
+                        for (int s = 0; s < spaces && out_len + 1 < TEXTBOX_LINE_BUF; s++) {
+                            dst->text[out_len++] = ' ';
+                            vis++;
+                        }
+                        scan++;
                         continue;
                     }
 
@@ -125,7 +152,8 @@ static int layout_markup(const char *src, int max_cols)
                         last_space_col = run_col;
                     }
 
-                    dst->text[out_len++] = *scan++;
+                    dst->text[out_len++] = sanitize_char((unsigned char)*scan);
+                    scan++;
                     vis++;
                 }
 
@@ -134,8 +162,10 @@ static int layout_markup(const char *src, int max_cols)
                 cur_col = run_col;
                 line_p = scan;
 
-                while (line_p < eol && *line_p == ' ' && scan != eol) {
-                    line_p++;
+                if (parse_markup) {
+                    while (line_p < eol && *line_p == ' ' && scan != eol) {
+                        line_p++;
+                    }
                 }
             }
         }
@@ -152,10 +182,16 @@ static int layout_markup(const char *src, int max_cols)
     return count;
 }
 
-static void draw_markup_line(display_context_t disp, int vx, int vy, int vw, const tb_line_t *line)
+static void draw_text_line(display_context_t disp, int vx, int vy, int vw,
+                           const tb_line_t *line, bool parse_markup)
 {
     if (line->kind == TB_LINE_DIVIDER) {
         ui_draw_box(disp, vx, vy + 4, vw, 1, UI_COL_DIVIDER);
+        return;
+    }
+
+    if (!parse_markup) {
+        ui_draw_text_clipped(disp, vx, vy, vw, UI_FONT_H + 2, 0, line->text, line->start_color);
         return;
     }
 
@@ -193,9 +229,9 @@ static void draw_markup_line(display_context_t disp, int vx, int vy, int vw, con
     }
 }
 
-void ui_textbox_show(const char *title, const char *markup_text)
+static void textbox_run(const char *title, const char *text, bool parse_markup)
 {
-    if (!markup_text) {
+    if (!text) {
         return;
     }
 
@@ -204,9 +240,9 @@ void ui_textbox_show(const char *title, const char *markup_text)
         .y = 14,
         .w = 288,
         .h = 212,
-        .title = title ? title : "Help",
+        .title = title ? title : "Text",
         .title_right = NULL,
-        .footer = "U/D:Scroll  L/R:Page  A/B:Close",
+        .footer = "U/D:Scroll  L/R:Page  B:Close",
     };
 
     int cx = ui_window_content_x(&win);
@@ -214,7 +250,7 @@ void ui_textbox_show(const char *title, const char *markup_text)
     int cw = ui_window_content_w(&win);
 
     int max_cols = (cw - 8) / UI_FONT_W;
-    int total_lines = layout_markup(markup_text, max_cols);
+    int total_lines = layout_text(text, max_cols, parse_markup);
     int visible = TEXTBOX_VISIBLE_ROWS;
     int max_top = total_lines - visible;
     if (max_top < 0) {
@@ -234,7 +270,7 @@ void ui_textbox_show(const char *title, const char *markup_text)
             ui_dirty_all();
         }
 
-        if (in.pressed.a || in.pressed.b || in.pressed.start || in.pressed.c_up) {
+        if (in.pressed.b || in.pressed.start || (parse_markup && (in.pressed.a || in.pressed.c_up))) {
             ui_dirty_all();
             break;
         }
@@ -294,7 +330,8 @@ void ui_textbox_show(const char *title, const char *markup_text)
                     }
 
                     for (int r = 0; r < rows; r++) {
-                        draw_markup_line(frame.disp, cx, cy + r * TEXTBOX_ROW_H, text_w, &tb_lines[top + r]);
+                        draw_text_line(frame.disp, cx, cy + r * TEXTBOX_ROW_H, text_w,
+                                       &tb_lines[top + r], parse_markup);
                     }
 
                     if (max_top > 0) {
@@ -314,4 +351,14 @@ void ui_textbox_show(const char *title, const char *markup_text)
             }
         }
     }
+}
+
+void ui_textbox_show(const char *title, const char *markup_text)
+{
+    textbox_run(title, markup_text, true);
+}
+
+void ui_textbox_show_plain(const char *title, const char *plain_text)
+{
+    textbox_run(title, plain_text, false);
 }
