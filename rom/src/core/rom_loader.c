@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "../../../fw/romfs/romfs.h"
+#include "ext/cic.h"
 #include "ext/shell_utils.h"
 #include "md5.h"
 #include "n64cart.h"
@@ -74,6 +75,36 @@ static bool get_rom_name(char *name, int size, bool *adv, uint8_t *opts)
 
     snprintf(&name[4], (size_t)(size - 4), "-%d", name[4]);
     return true;
+}
+
+static int detect_rom_cic_id(int fallback_cic_id)
+{
+    n64cart_sram_unlock();
+    uint32_t rom_start = (pi_io_read(N64CART_ROM_LOOKUP) >> 16) << 12;
+    n64cart_sram_lock();
+
+    romfs_mgr_flash_lock();
+    flash_mode(0);
+    flash_read(rom_start + 0x40, save_data, IPL3_LENGTH);
+    flash_mode(1);
+    romfs_mgr_flash_unlock();
+
+    cic_type_t type = cic_detect(save_data);
+    switch (type) {
+    case CIC_6101:
+        return 1;
+    case CIC_6102_7101:
+    case CIC_7102:
+        return 2;
+    case CIC_x103:
+        return 3;
+    case CIC_x105:
+        return 5;
+    case CIC_x106:
+        return 6;
+    default:
+        return fallback_cic_id;
+    }
 }
 
 static void swap_save_buffer(int save_size)
@@ -299,6 +330,12 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         }
         save_type = default_save;
         rom_detected = 1;
+    }
+
+    int detected_cic = detect_rom_cic_id(cic_id);
+    if (detected_cic != cic_id) {
+        syslog(LOG_INFO, "IPL3 CIC override: table=%d -> detected=%d", cic_id, detected_cic);
+        cic_id = detected_cic;
     }
 
     syslog(LOG_INFO, "rom detected %d, cic_id %d, save_type %d", rom_detected, cic_id, save_type);
