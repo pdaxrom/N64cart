@@ -69,6 +69,9 @@ execute_process(
     OUTPUT_VARIABLE GIT_HASH
     OUTPUT_STRIP_TRAILING_WHITESPACE
 )
+if(NOT GIT_HASH)
+    set(GIT_HASH "0000000")
+endif()
 
 set(FIRMWARE_VERSION 0x010d)
 
@@ -80,6 +83,7 @@ add_compile_options(
     -fomit-frame-pointer
     -DFIRMWARE_VERSION=${FIRMWARE_VERSION}
     -DGIT_HASH=\"${GIT_HASH}\"
+    -DGIT_HASH_HEX=0x${GIT_HASH}
     -DROMFS_NO_INTERNAL_BUFFERS
     -DCONFIG_REGION_PAL=${CONFIG_REGION_PAL}
 )

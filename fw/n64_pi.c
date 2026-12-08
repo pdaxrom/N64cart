@@ -446,6 +446,33 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                 break;
             }
         } while (true);
+    } else if (last_addr == 0x1fd01028 || last_addr == 0x1fd0102c) {
+        uint32_t info_val = (last_addr == 0x1fd01028) ? (uint32_t)FIRMWARE_VERSION : (uint32_t)GIT_HASH_HEX;
+        do {
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = info_val >> 16;
+            } else if (addr & 1) {
+                word = addr & 0xffff0000;
+            } else {
+                break;
+            }
+
+            while ((pio->fstat & 0x100) != 0) {
+            }
+            addr = pio->rxf[0];
+
+            if (addr == 0) {
+                pio->txf[0] = info_val & 0xffff;
+            } else if (addr & 1) {
+                word = (addr >> 16) | word;
+            } else {
+                break;
+            }
+        } while (true);
     } else {
         do {
             while ((pio->fstat & 0x100) != 0) {
