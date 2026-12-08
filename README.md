@@ -244,7 +244,8 @@ make -j
 `n64cart-manager` (v2) runs on the N64 and provides an on-console interface for managing files and launching ROMs stored in ROMFS:
 
 - **File & folder browser** with long-filename marquee scrolling, file info, folder creation, renaming, and deletion
-- **ROM launcher** for N64 ROMs and supported emulator ROMs, with automatic save-type handling and configurable default save fallback
+- **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback) and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
+- **Controller Pak manager (`.mpk`)** accessible from the context menu (`Start` -> `Controller Pak...`) or by opening any `.mpk` file: live Controller Pak detection on Ports 1–4, note listing, backup to `/saves/*.mpk`, verified restore from `.mpk`, filesystem check/repair (`fsck`), and format
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
 - **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
 - **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
@@ -257,7 +258,7 @@ Context|Button|Action
 -------|------|------
 File Browser|`D-Pad Up/Down`|Move selection
 File Browser|`L` / `R`|Page up / down
-File Browser|`A`|Open folder, run ROM, view image or text file
+File Browser|`A`|Open folder, run ROM, restore `.mpk`, view image or text file
 File Browser|`B`|Go to parent folder
 File Browser|`Start` / `C-Down`|Open file & folder context menu
 File Browser|`Z`|Open Settings
@@ -308,7 +309,7 @@ Key|Values|Description
 `screensaver_min`|`0` (`off`), `1`, `3`, `5`, `10`, `15`, `30`|Idle timeout in minutes before turning off display output (default: `0` / Off)
 `screensaver_mode`|`signal_off`, `black`|`signal_off` disables VI sync so monitors/TVs enter standby; `black` blanks the frame while keeping video sync (default: `signal_off`)
 `protect_files`|`0`, `1`|When `1`, disables creating, renaming, and deleting files/folders and menu config changes (default: `0`)
-`settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; stored as plain text in `/n64cart.cfg` so it can be viewed or cleared from a PC if forgotten (default: empty)
+`settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; when set, `/n64cart.cfg` is hidden in the on-console browser, while remaining accessible from a PC over USB to view or clear the PIN if forgotten (default: empty)
 
 ## Cartridge utility
 

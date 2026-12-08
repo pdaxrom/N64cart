@@ -13,10 +13,12 @@
 
 #include "syslog.h"
 #include "core/config.h"
+#include "core/rom_db.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/rtc_util.h"
 #include "screens/screen_browser.h"
+#include "screens/screen_cpak.h"
 #include "screens/screen_settings.h"
 #include "screens/screen_viewer.h"
 #include "ui/ui_core.h"
@@ -77,6 +79,8 @@ static void browser_row_cb(int index, char *left_buf, size_t left_size,
         *fg_color = UI_COL_TEXT_IMG;
     } else if (e->kind == FILE_KIND_TEXT) {
         *fg_color = UI_COL_TEXT_DOC;
+    } else if (e->kind == FILE_KIND_MPK) {
+        *fg_color = UI_COL_TEXT_MPK;
     } else if (is_autoboot) {
         *fg_color = UI_COL_TEXT_ACCENT;
     } else if (e->kind == FILE_KIND_OTHER) {
@@ -97,12 +101,15 @@ static void show_file_info(const file_entry_t *e)
     char line_path[ROMFS_MGR_PATH_MAX + 8];
     char line_type[48];
     char line_size[64];
+    char line_extra1[64] = { 0 };
+    char line_extra2[64] = { 0 };
 
     const char *kind_str = "File";
     switch (e->kind) {
     case FILE_KIND_DIR:     kind_str = "Directory"; break;
     case FILE_KIND_N64_ROM: kind_str = "N64 ROM"; break;
     case FILE_KIND_EMU_ROM: kind_str = "Emulator ROM"; break;
+    case FILE_KIND_MPK:     kind_str = "Controller Pak (.mpk)"; break;
     case FILE_KIND_IMAGE:   kind_str = "Image"; break;
     case FILE_KIND_TEXT:    kind_str = "Text File"; break;
     default:                kind_str = "Data File"; break;
@@ -118,8 +125,50 @@ static void show_file_info(const file_entry_t *e)
         snprintf(line_size, sizeof(line_size), "Size: %s (%lu B)", size_str, (unsigned long)e->size);
     }
 
-    const char *lines[] = { line_name, line_path, line_type, line_size };
-    ui_msgbox_lines("File Info", lines, 4);
+    const char *lines[6];
+    int count = 0;
+    lines[count++] = line_name;
+    lines[count++] = line_path;
+    lines[count++] = line_type;
+    lines[count++] = line_size;
+
+    if (e->kind == FILE_KIND_N64_ROM) {
+        rom_info_t ri;
+        if (rom_loader_inspect(e->path, &ri)) {
+            const char *fmt_str = "Invalid header!";
+            switch (ri.format) {
+            case ROM_FORMAT_Z64: fmt_str = ".z64 (Big-Endian)"; break;
+            case ROM_FORMAT_V64: fmt_str = ".v64 (Byte-Swapped!)"; break;
+            case ROM_FORMAT_N64: fmt_str = ".n64 (Little-Endian!)"; break;
+            default: break;
+            }
+            snprintf(line_extra1, sizeof(line_extra1), "Format: %s", fmt_str);
+            lines[count++] = line_extra1;
+
+            if (ri.format == ROM_FORMAT_Z64) {
+                const char *save_str = ri.detected
+                                       ? rom_db_save_name(ri.save_type)
+                                       : "Unknown (Default)";
+                if (ri.game_id[0] != '\0') {
+                    snprintf(line_extra2, sizeof(line_extra2), "ID:%s r%u  %s",
+                             ri.game_id, (unsigned)ri.revision, save_str);
+                } else {
+                    snprintf(line_extra2, sizeof(line_extra2), "Save: %s", save_str);
+                }
+                lines[count++] = line_extra2;
+            }
+        }
+    } else if (e->kind == FILE_KIND_MPK) {
+        if (e->size >= 32768u && (e->size % 32768u) == 0) {
+            unsigned banks = (unsigned)(e->size / 32768u);
+            snprintf(line_extra1, sizeof(line_extra1), "Banks: %u (%u KB)", banks, banks * 32u);
+        } else {
+            snprintf(line_extra1, sizeof(line_extra1), "Banks: Invalid size");
+        }
+        lines[count++] = line_extra1;
+    }
+
+    ui_msgbox_lines("File Info", lines, count);
 }
 
 static void view_text_file(const file_entry_t *e)
@@ -206,6 +255,11 @@ static void launch_selected_file(const file_entry_t *e, ui_list_t *list)
         return;
     }
 
+    if (e->kind == FILE_KIND_MPK) {
+        screen_cpak_restore_file(e->path);
+        return;
+    }
+
     if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
         ui_msgbox_status_show("Loading ROM", e->name);
         const char *err = rom_loader_launch(e->path, loader_status_cb, NULL);
@@ -232,6 +286,7 @@ static void save_config_with_status(void)
 enum {
     ACT_OPEN = 1,
     ACT_VIEW_TEXT,
+    ACT_RESTORE_MPK,
     ACT_SET_BG,
     ACT_SET_AUTOBOOT,
     ACT_CLEAR_AUTOBOOT,
@@ -239,12 +294,13 @@ enum {
     ACT_RENAME,
     ACT_DELETE,
     ACT_NEW_FOLDER,
+    ACT_CPAK_MGR,
 };
 
 static void open_context_menu(const file_entry_t *e, ui_list_t *list)
 {
-    const char *labels[10];
-    int actions[10];
+    const char *labels[12];
+    int actions[12];
     int count = 0;
 
     const manager_config_t *cfg = config_get();
@@ -265,6 +321,11 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         } else if (e->kind == FILE_KIND_TEXT) {
             labels[count] = "View Text";
             actions[count++] = ACT_VIEW_TEXT;
+        } else if (e->kind == FILE_KIND_MPK) {
+            if (!locked) {
+                labels[count] = "Restore to Pak";
+                actions[count++] = ACT_RESTORE_MPK;
+            }
         } else if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
             labels[count] = "Run ROM";
             actions[count++] = ACT_OPEN;
@@ -298,6 +359,9 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         actions[count++] = ACT_NEW_FOLDER;
     }
 
+    labels[count] = "Controller Pak...";
+    actions[count++] = ACT_CPAK_MGR;
+
     if (count == 0) {
         return;
     }
@@ -315,6 +379,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
 
     case ACT_VIEW_TEXT:
         view_text_file(e);
+        break;
+
+    case ACT_RESTORE_MPK:
+        screen_cpak_restore_file(e->path);
         break;
 
     case ACT_SET_BG:
@@ -413,6 +481,12 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         }
         break;
     }
+
+    case ACT_CPAK_MGR:
+        screen_cpak_open();
+        romfs_mgr_refresh();
+        ui_list_set_count(list, romfs_mgr_file_count());
+        break;
     }
 }
 
@@ -474,8 +548,10 @@ static void show_controls_help(void)
         "\n"
         "# Context Menu (Start / C-Down)\n"
         "{c}ROM files:{w} Run, Set/Clear Autoboot, File Info, Rename, Delete.\n"
+        "{y}MPK files:{w} Restore .mpk backup to Controller Pak.\n"
         "{g}Images:{w}    View Image, Set as Background, File Info, Rename, Delete.\n"
         "{c}Folders:{w}   Open, New Folder, Rename, Delete empty folder.\n"
+        "{c}Tools:{w}     Controller Pak manager (notes, backup, fsck, format).\n"
         "\n"
         "# Settings Window (Z)\n"
         "{y}D-Pad L/R{w}  Adjust value directly\n"

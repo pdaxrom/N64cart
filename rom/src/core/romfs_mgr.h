@@ -20,6 +20,7 @@ typedef enum {
     FILE_KIND_DIR = 0,
     FILE_KIND_N64_ROM,
     FILE_KIND_EMU_ROM,
+    FILE_KIND_MPK,
     FILE_KIND_IMAGE,
     FILE_KIND_TEXT,
     FILE_KIND_OTHER,

@@ -152,10 +152,7 @@ typedef uint64_t sim_u64;
 //void romFill(...);
 void pif_boot();
 
-int is_valid_rom(unsigned char *buffer);
 void swap_header(unsigned char *header, int loadlength);
-
-int get_cic_save(char *cartid, int *cic, int *save);
 
 // u8 getCicType(u8 bios_cic);
 

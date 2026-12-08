@@ -190,6 +190,7 @@ const char *usb_mgr_reload_step(bool *did_reload)
     usb_romfs_reload_request = false;
     romfs_mgr_reload();
     config_load();
+    romfs_mgr_refresh();
     if (did_reload) {
         *did_reload = true;
     }

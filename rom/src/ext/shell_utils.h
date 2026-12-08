@@ -22,8 +22,6 @@ typedef struct {
 /** @brief The Console was reset using the reset button. */
 #define OS_INFO_RESET_TYPE_NMI      (1)
 
-int get_cic_save(char *cartid, int *cic, int *save);
-
 void set_force_tv(short int i);
 
 void simulate_boot(uint32_t cic_chip, uint8_t gBootCic);

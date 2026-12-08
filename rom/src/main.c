@@ -57,6 +57,9 @@ int main(void)
 
     /* Load persistent settings before initializing display so resolution & LED take effect immediately */
     config_load();
+    if (mounted) {
+        romfs_mgr_refresh();
+    }
     const manager_config_t *cfg = config_get();
     config_apply_led(cfg->led_r, cfg->led_g, cfg->led_b);
 

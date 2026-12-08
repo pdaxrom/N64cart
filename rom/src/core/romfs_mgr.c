@@ -21,6 +21,7 @@
 #include "n64cart.h"
 #include "syslog.h"
 #include "usb/usbd.h"
+#include "core/config.h"
 #include "core/romfs_mgr.h"
 
 #define ROMFS_POSIX_PREFIX "romfs:/"
@@ -499,6 +500,10 @@ file_kind_t romfs_mgr_classify(const char *name, bool is_dir)
         return FILE_KIND_EMU_ROM;
     }
 
+    if (romfs_mgr_has_ext(name, "MPK")) {
+        return FILE_KIND_MPK;
+    }
+
     if (romfs_mgr_has_ext(name, "JPG") || romfs_mgr_has_ext(name, "JPEG") ||
             romfs_mgr_has_ext(name, "PNG") || romfs_mgr_has_ext(name, "TGA") ||
             romfs_mgr_has_ext(name, "BMP") || romfs_mgr_has_ext(name, "GIF") ||
@@ -620,6 +625,11 @@ void romfs_mgr_refresh(void)
                     is_system = true;
                 }
                 file_size = entry_info.size;
+            }
+
+            if (!is_dir && config_has_settings_pin() &&
+                    strcasecmp(api_path, CONFIG_FILE_PATH) == 0) {
+                is_system = true;
             }
 
             if (!is_system) {

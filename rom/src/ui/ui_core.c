@@ -43,6 +43,8 @@ static size_t image_decode_arena_size = 0;
 
 static uint16_t hires_font_bits[256][16];
 static bool hires_font_ready = false;
+static uint8_t lores_font_bits[256][8];
+static bool lores_font_ready = false;
 
 static bool repeat_active = false;
 static uint32_t repeat_start_tick = 0;
@@ -108,6 +110,35 @@ static void build_hires_font_cache(void)
     }
 
     hires_font_ready = true;
+}
+
+static void build_lores_font_cache(void)
+{
+    if (lores_font_ready) {
+        return;
+    }
+
+    uint32_t cell[8 * 8];
+    surface_t surf = surface_make(cell, FMT_RGBA32, 8, 8, 8 * 4);
+    graphics_set_default_font();
+    graphics_set_color(0xffffffffu, 0x00000000u);
+
+    memset(lores_font_bits, 0, sizeof(lores_font_bits));
+    for (int ch = 0; ch < 256; ch++) {
+        memset(cell, 0, sizeof(cell));
+        graphics_draw_character(&surf, 0, 0, (char)ch);
+        for (int row = 0; row < 8; row++) {
+            uint8_t mask = 0;
+            for (int col = 0; col < 8; col++) {
+                if (cell[row * 8 + col] != 0u) {
+                    mask |= (uint8_t)(0x80u >> col);
+                }
+            }
+            lores_font_bits[ch][row] = mask;
+        }
+    }
+
+    lores_font_ready = true;
 }
 
 static bool allocate_image_decode_arena(void)
@@ -266,10 +297,9 @@ bool ui_init(bool is_hires)
 
     if (is_hires) {
         build_hires_font_cache();
-        graphics_set_font_sprite((sprite_t *)wy700font_regular_sprite);
         scr_scale = 2;
     } else {
-        graphics_set_default_font();
+        build_lores_font_cache();
         scr_scale = 1;
     }
 
@@ -1282,6 +1312,69 @@ static void draw_hires_text_clipped_px(display_context_t disp, int px, int py,
     }
 }
 
+static void draw_lores_text_clipped_px(display_context_t disp, int px, int py,
+                                       int clip_x0, int clip_y0, int clip_x1, int clip_y1,
+                                       const char *text, uint32_t fg)
+{
+    if (!disp || !text || !lores_font_ready || surface_get_format(disp) != FMT_RGBA32) {
+        return;
+    }
+
+    if (clip_x0 < 0) {
+        clip_x0 = 0;
+    }
+    if (clip_y0 < 0) {
+        clip_y0 = 0;
+    }
+    if (clip_x1 > disp->width) {
+        clip_x1 = disp->width;
+    }
+    if (clip_y1 > disp->height) {
+        clip_y1 = disp->height;
+    }
+    if (clip_x0 >= clip_x1 || clip_y0 >= clip_y1) {
+        return;
+    }
+
+    uint32_t color = fg | 0xffu;
+    int y_start = (py < clip_y0) ? (clip_y0 - py) : 0;
+    int y_end = (py + 8 > clip_y1) ? (clip_y1 - py) : 8;
+    if (y_start >= y_end) {
+        return;
+    }
+
+    uint8_t *base = (uint8_t *)disp->buffer;
+    size_t stride = disp->stride;
+
+    int cx = px;
+    for (const unsigned char *s = (const unsigned char *)text; *s != '\0'; s++, cx += 8) {
+        if (cx >= clip_x1) {
+            break;
+        }
+        if (cx + 8 <= clip_x0) {
+            continue;
+        }
+
+        const uint8_t *glyph = lores_font_bits[*s];
+        int x_start = (cx < clip_x0) ? (clip_x0 - cx) : 0;
+        int x_end = (cx + 8 > clip_x1) ? (clip_x1 - cx) : 8;
+
+        for (int row = y_start; row < y_end; row++) {
+            uint8_t bits = glyph[row];
+            if (!bits) {
+                continue;
+            }
+            uint32_t *dst = (uint32_t *)(base + (size_t)(py + row) * stride) + cx;
+            uint8_t bit = (uint8_t)(0x80u >> x_start);
+            for (int col = x_start; col < x_end; col++, bit >>= 1) {
+                if (bits & bit) {
+                    dst[col] = color;
+                }
+            }
+        }
+    }
+}
+
 void ui_draw_text(display_context_t disp, int vx, int vy, const char *text, uint32_t fg)
 {
     if (!disp || !text || text[0] == '\0') {
@@ -1292,20 +1385,21 @@ void ui_draw_text(display_context_t disp, int vx, int vy, const char *text, uint
                                    0, 0, disp->width, disp->height, text, fg);
         return;
     }
-    graphics_set_color(fg, UI_COL_TRANSPARENT);
-    graphics_draw_text(disp, vx * scr_scale, vy * scr_scale, text);
+    draw_lores_text_clipped_px(disp, vx * scr_scale, vy * scr_scale,
+                               0, 0, disp->width, disp->height, text, fg);
 }
 
 void ui_draw_text_centered(display_context_t disp, int vx, int vw, int vy, const char *text, uint32_t fg)
 {
-    if (!disp || !text || text[0] == '\0') {
+    if (!disp || !text || text[0] == '\0' || vw <= 0) {
         return;
     }
     int text_w = (int)strlen(text) * UI_FONT_W;
-    int x = vx + (vw - text_w) / 2;
-    if (x < vx) {
-        x = vx;
+    if (text_w > vw) {
+        ui_draw_text_clipped(disp, vx, vy, vw, UI_FONT_H + 2, 0, text, fg);
+        return;
     }
+    int x = vx + (vw - text_w) / 2;
     ui_draw_text(disp, x, vy, text, fg);
 }
 
@@ -1339,37 +1433,8 @@ void ui_draw_text_clipped(display_context_t disp, int vx, int vy, int vw, int vh
         return;
     }
 
-    if (px < 0 || py < 0 || px + pw > disp->width || py + ph > disp->height) {
-        return;
-    }
-
-    int draw_x = scroll_px;
-    const char *s = text;
-    if (draw_x < 0) {
-        int skip = (-draw_x + UI_FONT_W - 1) / UI_FONT_W;
-        size_t len = strlen(s);
-        if ((size_t)skip >= len) {
-            return;
-        }
-        s += skip;
-        draw_x += skip * UI_FONT_W;
-    }
-
-    int avail = pw - draw_x;
-    if (avail < UI_FONT_W) {
-        return;
-    }
-    int max_chars = avail / UI_FONT_W;
-    char clipped[64];
-    if (max_chars >= (int)sizeof(clipped)) {
-        max_chars = (int)sizeof(clipped) - 1;
-    }
-    strncpy(clipped, s, (size_t)max_chars);
-    clipped[max_chars] = '\0';
-
-    surface_t sub = surface_make_sub(disp, (uint32_t)px, (uint32_t)py, (uint32_t)pw, (uint32_t)ph);
-    graphics_set_color(fg, UI_COL_TRANSPARENT);
-    graphics_draw_text(&sub, draw_x, 0, clipped);
+    draw_lores_text_clipped_px(disp, px + scroll_px * scr_scale, py,
+                               px, py, px + pw, py + ph, text, fg);
 }
 
 void ui_draw_progress_color(display_context_t disp, int vx, int vy, int vw, int vh, int percent,

@@ -17,6 +17,7 @@
 #include "n64cart.h"
 #include "syslog.h"
 #include "core/config.h"
+#include "core/rom_db.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/usb_mgr.h"
@@ -44,36 +45,100 @@ static void log_md5(const uint8_t bytes[16], const char *title)
     syslog(LOG_INFO, "%s md5: %s", title, hex);
 }
 
-static bool get_rom_name(char *name, int size, bool *adv, uint8_t *opts)
+static rom_format_t detect_rom_format(const uint8_t hdr[64])
 {
-    n64cart_sram_unlock();
-    uint32_t rom_start = (pi_io_read(N64CART_ROM_LOOKUP) >> 16) << 12;
-    n64cart_sram_lock();
+    if (hdr[0] == 0x37 && hdr[1] == 0x80) {
+        return ROM_FORMAT_V64;
+    }
+    if (hdr[0] == 0x40 && hdr[1] == 0x12 && hdr[2] == 0x37 && hdr[3] == 0x80) {
+        return ROM_FORMAT_N64;
+    }
+    if (hdr[0] == 0x80) {
+        return ROM_FORMAT_Z64;
+    }
+    return ROM_FORMAT_INVALID;
+}
 
-    romfs_mgr_flash_lock();
-    flash_mode(0);
-    flash_read(rom_start + 0x3b, (void *)name, 5);
-    flash_mode(1);
-    romfs_mgr_flash_unlock();
+static const char *rom_format_error(rom_format_t fmt)
+{
+    switch (fmt) {
+    case ROM_FORMAT_Z64:
+        return NULL;
+    case ROM_FORMAT_V64:
+        return "Byte-swapped .v64 (need .z64)";
+    case ROM_FORMAT_N64:
+        return "Little-endian .n64 (need .z64)";
+    default:
+        return "Invalid N64 ROM header!";
+    }
+}
 
+static void parse_rom_header(const uint8_t hdr[64], rom_info_t *info)
+{
+    memset(info, 0, sizeof(*info));
+    info->format = detect_rom_format(hdr);
+    info->save_type = ROM_SAVE_NONE;
+
+    if (info->format != ROM_FORMAT_Z64) {
+        return;
+    }
+
+    bool id_valid = true;
     for (int i = 0; i < 4; i++) {
-        if (!isalnum((int)name[i])) {
-            return false;
+        if (!isalnum((unsigned char)hdr[0x3b + i])) {
+            id_valid = false;
+            break;
         }
     }
+    if (id_valid) {
+        memcpy(info->game_id, &hdr[0x3b], 4);
+        info->game_id[4] = '\0';
+    }
+    info->revision = hdr[0x3f];
 
-    if (adv) {
-        if (!strncmp(name + 1, "ED", 2)) {
-            *adv = true;
-            if (opts) {
-                *opts = (uint8_t)name[4];
-            }
-        } else {
-            *adv = false;
-        }
+    if (hdr[0x3c] == 'E' && hdr[0x3d] == 'D') {
+        static const uint8_t save_type_conv[16] = {
+            ROM_SAVE_NONE,       ROM_SAVE_EEPROM_4K, ROM_SAVE_EEPROM_16K, ROM_SAVE_SRAM_256K,
+            ROM_SAVE_SRAM_768K,  ROM_SAVE_FLASH_1M,  ROM_SAVE_SRAM_1M,    ROM_SAVE_NONE,
+            ROM_SAVE_NONE,       ROM_SAVE_NONE,      ROM_SAVE_NONE,       ROM_SAVE_NONE,
+            ROM_SAVE_NONE,       ROM_SAVE_NONE,      ROM_SAVE_NONE,       ROM_SAVE_NONE,
+        };
+        info->is_ed_header = true;
+        info->detected = true;
+        info->save_type = save_type_conv[hdr[0x3f] >> 4];
+        return;
     }
 
-    snprintf(&name[4], (size_t)(size - 4), "-%d", name[4]);
+    if (id_valid) {
+        info->detected = rom_db_lookup((const char *)&hdr[0x3b], (char)hdr[0x3e],
+                                       hdr[0x3f], &info->save_type);
+    }
+}
+
+bool rom_loader_inspect(const char *path, rom_info_t *info)
+{
+    if (!path || !info) {
+        return false;
+    }
+    memset(info, 0, sizeof(*info));
+    info->format = ROM_FORMAT_INVALID;
+
+    romfs_file file;
+    char api_path[ROMFS_MGR_PATH_MAX];
+    romfs_mgr_build_api_path(path, api_path, sizeof(api_path));
+    if (romfs_open_path(api_path, &file, NULL) != ROMFS_NOERR) {
+        return false;
+    }
+
+    uint8_t hdr[64];
+    bool ok = (file.entry.size >= 4096) && (romfs_read_file(hdr, sizeof(hdr), &file) == sizeof(hdr));
+    romfs_close_file(&file);
+
+    if (!ok) {
+        return true;
+    }
+
+    parse_rom_header(hdr, info);
     return true;
 }
 
@@ -247,6 +312,22 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         return addon_path ? "Missing emulator ROM in /emuls/!" : "Can't open ROM file!";
     }
 
+    uint8_t rom_hdr[64];
+    if (file.entry.size < 4096 || romfs_read_file(rom_hdr, sizeof(rom_hdr), &file) != sizeof(rom_hdr)) {
+        romfs_close_file(&file);
+        return "Invalid N64 ROM header!";
+    }
+
+    rom_info_t rom_info;
+    parse_rom_header(rom_hdr, &rom_info);
+    const char *hdr_err = rom_format_error(rom_info.format);
+    if (hdr_err) {
+        syslog(LOG_ERR, "ROM %s rejected: %s (magic %02X %02X %02X %02X)",
+               api_path, hdr_err, rom_hdr[0], rom_hdr[1], rom_hdr[2], rom_hdr[3]);
+        romfs_close_file(&file);
+        return hdr_err;
+    }
+
     uint16_t rom_lookup[ROMFS_FLASH_SECTOR * 4];
     memset(rom_lookup, 0, sizeof(rom_lookup));
     uint32_t map_size = romfs_read_map_table(rom_lookup, sizeof(rom_lookup) / 2, &file);
@@ -262,7 +343,7 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
     static const char *saves_dir = "/saves/";
     char save_name[64];
     int cic_id = 2;
-    int save_type = 0;
+    int save_type = ROM_SAVE_NONE;
     int rom_detected = 0;
     bool adv = false;
 
@@ -303,25 +384,26 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
             *tmp = '\0';
         }
     } else {
-        uint8_t opts = 0;
-        snprintf(save_name, sizeof(save_name), "%s", saves_dir);
-        if (get_rom_name(&save_name[strlen(saves_dir)],
-                         (int)(sizeof(save_name) - strlen(saves_dir)), &adv, &opts)) {
-            if (adv) {
-                static const uint8_t save_type_conv[16] = {
-                    0, 3, 4, 1, 6, 5, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0
-                };
-                rom_detected = 1;
-                save_type = save_type_conv[opts >> 4];
-            } else {
-                rom_detected = get_cic_save(&save_name[strlen(saves_dir) + 1], &cic_id, &save_type);
+        adv = rom_info.is_ed_header;
+        rom_detected = rom_info.detected ? 1 : 0;
+        save_type = rom_info.save_type;
+
+        if (rom_info.game_id[0] != '\0') {
+            snprintf(save_name, sizeof(save_name), "%s%s-%u",
+                     saves_dir, rom_info.game_id, (unsigned)rom_info.revision);
+        } else {
+            memset(save_name, 0, sizeof(save_name));
+            snprintf(save_name, sizeof(save_name) - 5, "%s%s", saves_dir, rom_name);
+            char *tmp = strrchr(save_name, '.');
+            if (tmp) {
+                *tmp = '\0';
             }
         }
     }
 
     int default_save = config_save_type_code(config_get()->default_save_idx);
 
-    if ((!rom_detected || (adv && save_type == 0)) && default_save != 0) {
+    if ((!rom_detected || (adv && save_type == ROM_SAVE_NONE)) && default_save != ROM_SAVE_NONE) {
         memset(save_name, 0, sizeof(save_name));
         snprintf(save_name, sizeof(save_name) - 5, "%s%s", saves_dir, rom_name);
         char *tmp = strrchr(save_name, '.');
@@ -469,15 +551,15 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         n64cart_sram_lock();
     }
 
-    if (save_type == 5 || (save_type == 0 && default_save == 5)) {
+    if (save_type == ROM_SAVE_FLASH_1M) {
         syslog(LOG_INFO, "switch to Flash RAM mode");
         n64cart_sram_256k(false);
         n64cart_fram_mode();
     } else {
-        n64cart_sram_256k(save_type == 1 || (save_type == 0 && default_save == 1));
-        if (save_type == 0 && default_save == 3) {
+        n64cart_sram_256k(save_type == ROM_SAVE_SRAM_256K);
+        if (save_type == ROM_SAVE_EEPROM_4K) {
             n64cart_eeprom_16kbit(false);
-        } else if (save_type == 0 && default_save == 4) {
+        } else if (save_type == ROM_SAVE_EEPROM_16K) {
             n64cart_eeprom_16kbit(true);
         }
     }
