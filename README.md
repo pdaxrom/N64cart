@@ -10,6 +10,9 @@
   * [Assembly notes](#assembly-notes)
 * [Build firmware](#build-firmware)
 * [Build ROM Manager](#build-rom-manager)
+* [ROM Manager](#rom-manager)
+  * [Controls](#controls)
+  * [Configuration](#configuration)
 * [Cartridge utility](#cartridge-utility)
   * [Build](#build)
   * [How to use](#how-to-use)
@@ -67,7 +70,8 @@ The [romfs](fw/romfs) filesystem maps the sectors of stored files into a contigu
 - Emulation of 4/16 Kbit EEPROM
 - Emulation of 256 Kbit / 768 Kbit / 1 Mbit SRAM (note: bank 0 uses a 128 KB address mask to support 256 Kbit, 768 Kbit, and linear 1 Mbit SRAM without a separate size flag, so 256 Kbit SRAM is not mirrored at `0x08008000..0x0801FFFF`)
 - Emulation of 1 Mbit FlashRAM (MX29L1100)
-- Emulation of Joybus RTC (auto-synced from host via `usb-romfs` / `ROMFS Manager` or set manually in ROM Manager; without a backup battery, time resets on cold power-off)
+- Emulation of Joybus RTC (auto-synced from host via `usb-romfs` / `ROMFS Manager` or set manually in ROM Manager; persists across warm/watchdog reboots while powered and resets on full power-off)
+- On-console ROM Manager (v2) with file/folder browser, built-in image and text viewers, autoboot, configurable resolution, window opacity, and RGB LED control
 - A USB utility for accessing files on the cartridge's flash chip
 
 ### Memory mapping
@@ -85,6 +89,8 @@ SSI_DR0|0x1fd01014|RW
 FW_SIZE|0x1fd01018|R-
 USBCFG|0x1fd01020|RW
 RTC|0x1fd01024|RW
+FW_VER|0x1fd01028|R-
+FW_HASH|0x1fd0102c|R-
 
 #### UART_CTRL bits
 
@@ -187,16 +193,97 @@ Hold the cartridge's bootloader button while connecting it via USB, then copy `f
 
 ## Build ROM Manager
 
-Install an N64 toolchain with [libdragon](https://github.com/DragonMinded/libdragon) built from the `opengl` branch.
+Install an N64 toolchain with [libdragon](https://github.com/DragonMinded/libdragon) built from the `opengl` branch (optionally install `rsvg-convert` and ImageMagick `magick` to embed the USB splash icon; CMake builds require both).
 
-Pass `BOARD=pico` to `make` for a generic Pico cartridge, or `BOARD=pico-lite` for a PicoCart64-lite cartridge. Both configurations support flash chips of up to 16 MB. No `REGION` option is needed: video mode selection is automatic for NTSC, PAL, and PAL-M consoles.
+No `REGION` option is needed: video mode selection is automatic for NTSC, PAL, and PAL-M consoles.
+
+### Using Make
+
+Pass `BOARD=pico` for a generic Pico cartridge or `BOARD=pico-lite` for a PicoCart64-lite cartridge (both support flash chips of up to 16 MB), and `NO_FILE_DELETION=y` to disable on-console file/folder creation, renaming, and deletion.
 
 From the repository root:
 
 ```sh
 cd rom
-make
+make -j
 ```
+
+### Using CMake
+
+Pass `-DBOARD=pico` or `-DBOARD=pico-lite` for Pico variants, and `-DDISABLE_FILE_DELETION=ON` to disable file modification.
+
+From the repository root:
+
+```sh
+cd rom
+mkdir -p build
+cd build
+cmake ..
+make -j
+```
+
+## ROM Manager
+
+`n64cart-manager` (v2) runs on the N64 and provides an on-console interface for managing files and launching ROMs stored in ROMFS:
+
+- **File & folder browser** with long-filename marquee scrolling, file info, folder creation, renaming, and deletion
+- **ROM launcher** for N64 ROMs and supported emulator ROMs, with automatic save-type handling and configurable default save fallback
+- **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
+- **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
+- **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
+- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Autoboot ROM & delay, RTC Date & Time, RGB LED brightness (`R`/`G`/`B`, `0–100%`), and System Information (manager version, cartridge firmware version/git hash, flash info, free space, RTC)
+- **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
+
+### Controls
+
+Context|Button|Action
+-------|------|------
+File Browser|`D-Pad Up/Down`|Move selection
+File Browser|`L` / `R`|Page up / down
+File Browser|`A`|Open folder, run ROM, view image or text file
+File Browser|`B`|Go to parent folder
+File Browser|`Start` / `C-Down`|Open file & folder context menu
+File Browser|`Z`|Open Settings
+File Browser|`C-Up`|Show Controls & Help
+File Browser|`C-Left`|Hide/show UI (view wallpaper)
+Settings|`D-Pad Left/Right`|Adjust value (hold to accelerate on opacity/LED)
+Settings|`A`|Edit / open sub-dialog
+Settings|`B`|Save settings to `/n64cart.cfg` and return
+Settings|`Z`|Cancel and exit without saving
+Image Viewer|`A` / `Start`|Options (*Set as Background*)
+Image Viewer|`C-Left` / `Z`|Toggle bottom hint bar
+Image Viewer|`B`|Return to browser
+Text Viewer|`D-Pad Up/Down`, `L` / `R`|Scroll line / page
+Text Viewer|`B` / `A`|Close viewer
+Autoboot|`B`|Cancel autoboot and open manager
+Autoboot|`A`|Launch autoboot ROM immediately
+
+### Configuration
+
+Settings are stored in `/n64cart.cfg` on the cartridge flash (created automatically when saving from Settings, or editable on a PC and uploaded via `usb-romfs` / `ROMFS Manager`):
+
+```ini
+# n64cart-manager configuration
+default_save=sram256k
+background=
+autoboot=
+autoboot_delay_ms=1500
+resolution=auto
+ui_opacity=70
+led_r=0
+led_g=0
+led_b=0
+```
+
+Key|Values|Description
+---|------|-----------
+`default_save`|`sram256k`, `sram768k`, `sram1m`, `fram1m`, `eep4k`, `eep16k`, `none`|Fallback save type for ROMs without a known save type (default: `sram256k`)
+`background`|Path, empty, or `none`|Wallpaper image path; empty uses `/background.jpg` if present, `none` disables wallpaper
+`autoboot`|Path or empty|ROM path to boot automatically on power-on
+`autoboot_delay_ms`|`500`–`5000`|Autoboot cancel countdown in milliseconds (default: `1500`)
+`resolution`|`auto`, `640x480`, `320x240`|UI resolution (`auto` selects `640x480` with Expansion Pak and `320x240` on 4 MB systems)
+`ui_opacity`|`0`–`100`|UI window background opacity in percent (default: `70`)
+`led_r`, `led_g`, `led_b`|`0`–`100`|Cartridge RGB LED channel brightness in percent (default: `0`)
 
 ## Cartridge utility
 
@@ -233,7 +320,7 @@ Upload a ROM, for example:
 ./usb-romfs push game.z64
 ```
 
-To change the background image:
+To set the default background image over USB (you can also select any uploaded image directly inside ROM Manager via the context menu or image viewer):
 
 ```sh
 ./usb-romfs push picture.jpg background.jpg
