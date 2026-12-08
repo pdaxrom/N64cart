@@ -12,24 +12,18 @@ else()
 endif()
 
 if(NOT DEFINED BOARD)
-    set(BOARD "v3")
+    set(BOARD "universal")
 endif()
 
 if(${BOARD} STREQUAL "pico")
-    set(BOARD_CFLAGS "-DDISABLE_FLASH_ADDR_32=1")
+    set(BOARD_CFLAGS "-DDISABLE_FLASH_ADDR_32=1 -DDISABLE_RGB_LED")
 elseif(${BOARD} STREQUAL "pico-lite")
-    set(BOARD_CFLAGS "-DDISABLE_FLASH_ADDR_32=1 -DDISABLE_UART")
+    set(BOARD_CFLAGS "-DDISABLE_FLASH_ADDR_32=1 -DDISABLE_UART -DDISABLE_RGB_LED")
+elseif(${BOARD} STREQUAL "v2")
+    set(BOARD_CFLAGS "-DDISABLE_RGB_LED")
 else()
     set(BOARD_CFLAGS "")
 endif()
-
-option(DISABLE_FILE_DELETION "Disable file deletion" OFF)
-
-if(DISABLE_FILE_DELETION)
-    set(BOARD_CFLAGS "${BOARD_CFLAGS} -DNO_FILE_DELETION")
-endif()
-
-message(STATUS "Disable file deletion " ${DISABLE_FILE_DELETION})
 
 include("cmake/toolchain.libdragon.cmake")
 

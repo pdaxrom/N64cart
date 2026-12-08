@@ -233,16 +233,19 @@ uint8_t config_opacity_to_alpha(uint8_t opacity_pct)
 
 void config_apply_led(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct)
 {
-#ifdef DISABLE_RGB_LED
-    uint32_t on = (r_pct || g_pct || b_pct) ? 1u : 0u;
-    io_write(N64CART_LED_CTRL, on);
-#else
+    if (!n64cart_has_led()) {
+        return;
+    }
+    if (!n64cart_has_rgb_led()) {
+        uint32_t on = (r_pct || g_pct || b_pct) ? 1u : 0u;
+        io_write(N64CART_LED_CTRL, on);
+        return;
+    }
     uint32_t r = config_pct_to_u8(r_pct);
     uint32_t g = config_pct_to_u8(g_pct);
     uint32_t b = config_pct_to_u8(b_pct);
     uint32_t rgb = (r << 16) | (g << 8) | b;
     io_write(N64CART_LED_CTRL, rgb);
-#endif
 }
 
 static char *trim_whitespace(char *s)
@@ -298,7 +301,33 @@ void config_init_defaults(void)
     cfg.led_b = 0;
     cfg.screensaver_min = 0;
     cfg.screensaver_mode = CONFIG_SS_SIGNAL_OFF;
+    cfg.protect_files = false;
+    cfg.settings_pin[0] = '\0';
     cfg_dirty = false;
+}
+
+static bool parse_bool_val(const char *val)
+{
+    if (!val || val[0] == '\0') {
+        return false;
+    }
+    return (strcmp(val, "1") == 0 ||
+            strcasecmp(val, "true") == 0 ||
+            strcasecmp(val, "yes") == 0 ||
+            strcasecmp(val, "on") == 0);
+}
+
+static bool is_valid_pin(const char *pin)
+{
+    if (!pin) {
+        return false;
+    }
+    for (int i = 0; i < CONFIG_PIN_LEN; i++) {
+        if (pin[i] < '0' || pin[i] > '9') {
+            return false;
+        }
+    }
+    return pin[CONFIG_PIN_LEN] == '\0';
 }
 
 static void parse_config_line(char *line)
@@ -353,6 +382,14 @@ static void parse_config_line(char *line)
         }
     } else if (strcasecmp(key, "screensaver_mode") == 0) {
         cfg.screensaver_mode = ss_mode_from_key(val);
+    } else if (strcasecmp(key, "protect_files") == 0) {
+        cfg.protect_files = parse_bool_val(val);
+    } else if (strcasecmp(key, "settings_pin") == 0) {
+        if (is_valid_pin(val)) {
+            memcpy(cfg.settings_pin, val, CONFIG_PIN_LEN + 1);
+        } else {
+            cfg.settings_pin[0] = '\0';
+        }
     }
 }
 
@@ -399,10 +436,11 @@ bool config_load(void)
     }
 
     cfg_dirty = false;
-    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u ss=%u(%s) bg='%s' auto='%s'",
+    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u ss=%u(%s) prot=%d pin=%s bg='%s' auto='%s'",
            config_save_type_key(cfg.default_save_idx), res_to_key(cfg.resolution),
            cfg.ui_opacity, cfg.led_r, cfg.led_g, cfg.led_b,
            (unsigned)cfg.screensaver_min, ss_mode_to_key(cfg.screensaver_mode),
+           cfg.protect_files ? 1 : 0, cfg.settings_pin[0] ? "set" : "off",
            cfg.background, cfg.autoboot);
     return true;
 }
@@ -429,7 +467,9 @@ bool config_save(void)
                        "led_g=%u\n"
                        "led_b=%u\n"
                        "screensaver_min=%u\n"
-                       "screensaver_mode=%s\n",
+                       "screensaver_mode=%s\n"
+                       "protect_files=%u\n"
+                       "settings_pin=%s\n",
                        config_save_type_key(cfg.default_save_idx),
                        cfg.background,
                        cfg.autoboot,
@@ -440,7 +480,9 @@ bool config_save(void)
                        (unsigned)cfg.led_g,
                        (unsigned)cfg.led_b,
                        (unsigned)cfg.screensaver_min,
-                       ss_mode_to_key(cfg.screensaver_mode));
+                       ss_mode_to_key(cfg.screensaver_mode),
+                       cfg.protect_files ? 1u : 0u,
+                       cfg.settings_pin);
     if (len <= 0 || (size_t)len >= sizeof(out_buf)) {
         syslog(LOG_ERR, "config: formatted buffer overflow");
         return false;
@@ -587,4 +629,31 @@ void config_set_screensaver_mode(config_ss_mode_t mode)
         cfg.screensaver_mode = mode;
         cfg_dirty = true;
     }
+}
+
+void config_set_protect_files(bool enable)
+{
+    if (cfg.protect_files != enable) {
+        cfg.protect_files = enable;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_settings_pin(const char *pin)
+{
+    char norm[CONFIG_PIN_LEN + 1];
+    if (is_valid_pin(pin)) {
+        memcpy(norm, pin, CONFIG_PIN_LEN + 1);
+    } else {
+        norm[0] = '\0';
+    }
+    if (strcmp(cfg.settings_pin, norm) != 0) {
+        memcpy(cfg.settings_pin, norm, sizeof(cfg.settings_pin));
+        cfg_dirty = true;
+    }
+}
+
+bool config_has_settings_pin(void)
+{
+    return is_valid_pin(cfg.settings_pin);
 }

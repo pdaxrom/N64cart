@@ -249,6 +249,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
 
     const manager_config_t *cfg = config_get();
     bool has_entry = (e != NULL && !e->is_parent);
+    bool locked = cfg->protect_files;
 
     if (has_entry) {
         if (e->is_dir) {
@@ -257,20 +258,24 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         } else if (e->kind == FILE_KIND_IMAGE) {
             labels[count] = "View Image";
             actions[count++] = ACT_OPEN;
-            labels[count] = "Set as Background";
-            actions[count++] = ACT_SET_BG;
+            if (!locked) {
+                labels[count] = "Set as Background";
+                actions[count++] = ACT_SET_BG;
+            }
         } else if (e->kind == FILE_KIND_TEXT) {
             labels[count] = "View Text";
             actions[count++] = ACT_VIEW_TEXT;
         } else if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
             labels[count] = "Run ROM";
             actions[count++] = ACT_OPEN;
-            if (strcmp(cfg->autoboot, e->path) == 0) {
-                labels[count] = "Clear Autoboot";
-                actions[count++] = ACT_CLEAR_AUTOBOOT;
-            } else {
-                labels[count] = "Set as Autoboot";
-                actions[count++] = ACT_SET_AUTOBOOT;
+            if (!locked) {
+                if (strcmp(cfg->autoboot, e->path) == 0) {
+                    labels[count] = "Clear Autoboot";
+                    actions[count++] = ACT_CLEAR_AUTOBOOT;
+                } else {
+                    labels[count] = "Set as Autoboot";
+                    actions[count++] = ACT_SET_AUTOBOOT;
+                }
             }
         } else {
             labels[count] = "View as Text";
@@ -280,18 +285,18 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         labels[count] = "File Info";
         actions[count++] = ACT_INFO;
 
-#ifndef NO_FILE_DELETION
-        labels[count] = "Rename";
-        actions[count++] = ACT_RENAME;
-        labels[count] = e->is_dir ? "Delete Folder" : "Delete File";
-        actions[count++] = ACT_DELETE;
-#endif
+        if (!locked) {
+            labels[count] = "Rename";
+            actions[count++] = ACT_RENAME;
+            labels[count] = e->is_dir ? "Delete Folder" : "Delete File";
+            actions[count++] = ACT_DELETE;
+        }
     }
 
-#ifndef NO_FILE_DELETION
-    labels[count] = "New Folder";
-    actions[count++] = ACT_NEW_FOLDER;
-#endif
+    if (!locked) {
+        labels[count] = "New Folder";
+        actions[count++] = ACT_NEW_FOLDER;
+    }
 
     if (count == 0) {
         return;
@@ -336,7 +341,6 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         show_file_info(e);
         break;
 
-#ifndef NO_FILE_DELETION
     case ACT_RENAME: {
         char new_name[ROMFS_MAX_NAME_LEN];
         romfs_mgr_safe_copy(new_name, sizeof(new_name), e->name);
@@ -409,7 +413,6 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list)
         }
         break;
     }
-#endif
     }
 }
 

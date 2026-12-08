@@ -8,36 +8,108 @@
 #include <libdragon.h>
 #include "n64cart.h"
 
+#define FLASH_CMD_ERASE_24  0x20
+#define FLASH_CMD_WRITE_24  0x02
+#define FLASH_CMD_READ_24   0x0b
+
+#define FLASH_CMD_ERASE_32  0x21
+#define FLASH_CMD_WRITE_32  0x12
+#define FLASH_CMD_READ_32   0x0c
+
+static bool hw_caps_inited = false;
+static bool hw_caps_present = false;
+static uint32_t hw_caps_cached = 0;
+
+static void ensure_hw_caps(void)
+{
+    if (hw_caps_inited) {
+        return;
+    }
+    hw_caps_inited = true;
+    if (pi_io_read(N64CART_ID) == N64CART_ID_MAGIC) {
+        uint32_t c = pi_io_read(N64CART_HW_CAPS);
+        if (c != 0xdeadbeefu) {
+            hw_caps_cached = c;
+            hw_caps_present = true;
+        }
+    }
+}
+
+bool n64cart_has_flash_addr32(void)
+{
+    ensure_hw_caps();
+    if (hw_caps_present) {
+        return (hw_caps_cached & N64CART_CAP_FLASH_ADDR32) != 0;
+    }
 #if defined(DISABLE_FLASH_ADDR_32) && (DISABLE_FLASH_ADDR_32 == 1)
-#define SECTOR_ERASE (0x20)
-#define SECTOR_WRITE (0x02)
-#define BYTE_READ (0x0b)
-#define CMD_ADDR_LEN (4)
+    return false;
 #else
-#define SECTOR_ERASE (0x21)
-#define SECTOR_WRITE (0x12)
-#define BYTE_READ (0x0c)
-#define CMD_ADDR_LEN (5)
+    return true;
 #endif
+}
+
+bool n64cart_has_uart(void)
+{
+    ensure_hw_caps();
+    if (hw_caps_present) {
+        return (hw_caps_cached & N64CART_CAP_UART) != 0;
+    }
+#ifdef DISABLE_UART
+    return false;
+#else
+    return true;
+#endif
+}
+
+bool n64cart_has_led(void)
+{
+    ensure_hw_caps();
+    if (hw_caps_present) {
+        return (hw_caps_cached & N64CART_CAP_LED) != 0;
+    }
+    return true;
+}
+
+bool n64cart_has_rgb_led(void)
+{
+    ensure_hw_caps();
+    if (hw_caps_present) {
+        return (hw_caps_cached & N64CART_CAP_RGB_LED) != 0;
+    }
+#ifdef DISABLE_RGB_LED
+    return false;
+#else
+    return true;
+#endif
+}
+
+bool n64cart_has_usb(void)
+{
+    ensure_hw_caps();
+    if (hw_caps_present) {
+        return (hw_caps_cached & N64CART_CAP_USB) != 0;
+    }
+    return true;
+}
 
 uint8_t n64cart_uart_getc(void)
 {
-#ifndef DISABLE_UART
+    if (!n64cart_has_uart()) {
+        return 0;
+    }
     while (!(io_read(N64CART_UART_CTRL) & N64CART_UART_RX_AVAIL)) ;
 
     return io_read(N64CART_UART_RXTX) & 0xff;
-#else
-    return 0;
-#endif
 }
 
 void n64cart_uart_putc(uint8_t data)
 {
-#ifndef DISABLE_UART
+    if (!n64cart_has_uart()) {
+        return;
+    }
     while (!(io_read(N64CART_UART_CTRL) & N64CART_UART_TX_FREE)) ;
 
     io_write(N64CART_UART_RXTX, data);
-#endif
 }
 
 void n64cart_uart_puts(char *str)
@@ -122,16 +194,16 @@ static void flash_wait_ready(void)
     } while (stat & 0x1);
 }
 
-static inline void flash_put_cmd_addr(uint8_t cmd, uint32_t addr)
+static inline void flash_put_cmd_addr(uint8_t cmd, uint32_t addr, bool addr32)
 {
     flash_cs_force(0);
     pi_io_write(N64CART_SSI_DR0, cmd);
-#if defined(DISABLE_FLASH_ADDR_32) && (DISABLE_FLASH_ADDR_32 == 1)
-    addr <<= 8;
-    for (int i = 0; i < 3; ++i) {
-#else
-    for (int i = 0; i < 4; ++i) {
-#endif
+    int addr_bytes = 4;
+    if (!addr32) {
+        addr <<= 8;
+        addr_bytes = 3;
+    }
+    for (int i = 0; i < addr_bytes; ++i) {
         pi_io_write(N64CART_SSI_DR0, addr >> 24);
         addr <<= 8;
     }
@@ -139,10 +211,14 @@ static inline void flash_put_cmd_addr(uint8_t cmd, uint32_t addr)
 
 bool flash_erase_sector(uint32_t addr)
 {
+    bool addr32 = n64cart_has_flash_addr32();
+    uint8_t cmd = addr32 ? FLASH_CMD_ERASE_32 : FLASH_CMD_ERASE_24;
+    size_t cmd_len = addr32 ? 5 : 4;
+
     flash_do_cmd(0x06, NULL, NULL, 0);
 
-    flash_put_cmd_addr(SECTOR_ERASE, addr);
-    flash_put_get(NULL, NULL, 0, CMD_ADDR_LEN);
+    flash_put_cmd_addr(cmd, addr, addr32);
+    flash_put_get(NULL, NULL, 0, cmd_len);
 
     flash_wait_ready();
 
@@ -151,11 +227,15 @@ bool flash_erase_sector(uint32_t addr)
 
 bool flash_write_sector(uint32_t addr, uint8_t *buffer)
 {
+    bool addr32 = n64cart_has_flash_addr32();
+    uint8_t cmd = addr32 ? FLASH_CMD_WRITE_32 : FLASH_CMD_WRITE_24;
+    size_t cmd_len = addr32 ? 5 : 4;
+
     for (int i = 0; i < 4096; i += 256) {
         flash_do_cmd(0x06, NULL, NULL, 0);
 
-        flash_put_cmd_addr(SECTOR_WRITE, addr + i);
-        flash_put_get(&buffer[i], NULL, 256, CMD_ADDR_LEN);
+        flash_put_cmd_addr(cmd, addr + i, addr32);
+        flash_put_get(&buffer[i], NULL, 256, cmd_len);
 
         flash_wait_ready();
     }
@@ -165,9 +245,13 @@ bool flash_write_sector(uint32_t addr, uint8_t *buffer)
 
 bool flash_read(uint32_t addr, uint8_t *buffer, uint32_t len)
 {
-    flash_put_cmd_addr(BYTE_READ, addr);
+    bool addr32 = n64cart_has_flash_addr32();
+    uint8_t cmd = addr32 ? FLASH_CMD_READ_32 : FLASH_CMD_READ_24;
+    size_t cmd_len = addr32 ? 5 : 4;
+
+    flash_put_cmd_addr(cmd, addr, addr32);
     pi_io_write(N64CART_SSI_DR0, 0);    // dummy
-    flash_put_get(NULL, buffer, len, CMD_ADDR_LEN + 1);
+    flash_put_get(NULL, buffer, len, cmd_len + 1);
 
     return true;
 }
@@ -175,24 +259,16 @@ bool flash_read(uint32_t addr, uint8_t *buffer, uint32_t len)
 uint8_t flash_read8(uint32_t addr)
 {
     uint8_t val;
-
-    flash_put_cmd_addr(BYTE_READ, addr);
-    pi_io_write(N64CART_SSI_DR0, 0);    // dummy
-    flash_put_get(NULL, &val, 1, CMD_ADDR_LEN + 1);
-
+    flash_read(addr, &val, 1);
     return val;
 }
 
 uint16_t flash_read16(uint32_t addr)
 {
     uint16_t val;
-
     uint8_t rxbuf[2];
 
-    flash_put_cmd_addr(BYTE_READ, addr);
-    pi_io_write(N64CART_SSI_DR0, 0);    // dummy
-    flash_put_get(NULL, rxbuf, 2, CMD_ADDR_LEN + 1);
-
+    flash_read(addr, rxbuf, 2);
     val = *((uint16_t *) rxbuf);
 
     return val;
@@ -201,13 +277,9 @@ uint16_t flash_read16(uint32_t addr)
 uint32_t flash_read32(uint32_t addr)
 {
     uint32_t val;
-
     uint8_t rxbuf[4];
 
-    flash_put_cmd_addr(BYTE_READ, addr);
-    pi_io_write(N64CART_SSI_DR0, 0);    // dummy
-    flash_put_get(NULL, rxbuf, 4, CMD_ADDR_LEN + 1);
-
+    flash_read(addr, rxbuf, 4);
     val = *((uint32_t *) rxbuf);
 
     return val;
@@ -234,6 +306,39 @@ uint32_t n64cart_fw_hash(void)
         return 0;
     }
     return h;
+}
+
+uint32_t n64cart_id(void)
+{
+    return pi_io_read(N64CART_ID);
+}
+
+bool n64cart_detect(void)
+{
+    ensure_hw_caps();
+    return hw_caps_present;
+}
+
+uint32_t n64cart_hw_caps(void)
+{
+    ensure_hw_caps();
+    return hw_caps_present ? hw_caps_cached : 0;
+}
+
+const char *n64cart_board_name(uint32_t hw_caps)
+{
+    switch (hw_caps & N64CART_BOARD_MASK) {
+    case N64CART_BOARD_V2:
+        return "v2";
+    case N64CART_BOARD_V3:
+        return "v3";
+    case N64CART_BOARD_PICO:
+        return "pico";
+    case N64CART_BOARD_PICO_LITE:
+        return "pico-lite";
+    default:
+        return "unknown";
+    }
 }
 
 void n64cart_sram_lock(void)

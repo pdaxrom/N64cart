@@ -91,6 +91,8 @@ USBCFG|0x1fd01020|RW
 RTC|0x1fd01024|RW
 FW_VER|0x1fd01028|R-
 FW_HASH|0x1fd0102c|R-
+CART_ID|0x1fd01030|R-
+HW_CAPS|0x1fd01034|R-
 
 #### UART_CTRL bits
 
@@ -135,6 +137,24 @@ SSI_SR_RFNE_BITS|0x02|R-
 Function|Bit mask|Mode
 --------|--------|----
 DATA|0xff|RW
+
+#### CART_ID and HW_CAPS
+
+`CART_ID` (`0x1fd01030`, read-only) returns the fixed ASCII signature `0x4E363443` (`"N64C"`), allowing N64 software to identify an N64cart non-destructively with a single PI read.
+
+`HW_CAPS` (`0x1fd01034`, read-only) reports the board revision, CIC region, and hardware capabilities:
+
+Field / Flag|Bit mask|Values / Meaning
+------------|--------|-----------------
+BOARD_ID|`0x0000000F`|`1`: `v2`, `2`: `v3`, `3`: `pico`, `4`: `pico-lite`
+REGION|`0x000000F0`|`0x00`: NTSC, `0x10`: PAL
+CAP_LED|`0x00000100`|Status LED available
+CAP_RGB_LED|`0x00000200`|WS2812 RGB LED available
+CAP_UART|`0x00000400`|UART available
+CAP_USB|`0x00000800`|USB passthrough enabled
+CAP_FLASH_ADDR32|`0x00001000`|32-bit flash addressing (>16 MB) supported
+CAP_SI_EEPROM_RTC|`0x00002000`|Joybus SI pins wired (EEPROM & RTC)
+CAP_SRAM_256K|`0x00004000`|`SYS_CTRL` `SRAM_256K` (`0x400`) mirroring supported
 
 ## PCB
 
@@ -196,13 +216,11 @@ Hold the cartridge's bootloader button while connecting it via USB, then copy `f
 
 Install an N64 toolchain with [libdragon](https://github.com/DragonMinded/libdragon) built from the `opengl` branch (optionally install `rsvg-convert` and ImageMagick `magick` to embed the USB splash icon; CMake builds require both).
 
-No `REGION` option is needed: video mode selection is automatic for NTSC, PAL, and PAL-M consoles.
+A single universal `n64cart-manager.z64` build automatically detects the cartridge board and hardware capabilities (`v2`, `v3`, `pico`, `pico-lite`, 24/32-bit flash addressing, UART, LED/RGB LED) at runtime via the firmware `HW_CAPS` register. No `REGION` option is needed either: video mode selection is automatic for NTSC, PAL, and PAL-M consoles.
 
 ### Using Make
 
-Pass `BOARD=pico` for a generic Pico cartridge or `BOARD=pico-lite` for a PicoCart64-lite cartridge (both support flash chips of up to 16 MB), and `NO_FILE_DELETION=y` to disable on-console file/folder creation, renaming, and deletion.
-
-From the repository root:
+From the repository root (`BOARD=v2|pico|pico-lite` is only needed as a compile-time fallback when running on older firmware without `HW_CAPS`):
 
 ```sh
 cd rom
@@ -211,9 +229,7 @@ make -j
 
 ### Using CMake
 
-Pass `-DBOARD=pico` or `-DBOARD=pico-lite` for Pico variants, and `-DDISABLE_FILE_DELETION=ON` to disable file modification.
-
-From the repository root:
+From the repository root (`-DBOARD=v2|pico|pico-lite` is only needed as a fallback for older firmware without `HW_CAPS`):
 
 ```sh
 cd rom
@@ -232,7 +248,7 @@ make -j
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
 - **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
 - **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
-- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, RGB LED brightness (`R`/`G`/`B`, `0–100%`), and System Information (manager version, cartridge firmware version/git hash, flash info, free space, RTC)
+- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, LED/RGB brightness, **Protect Files** (child-safe read-only mode), **Settings PIN** (optional 4-digit PIN to lock Settings), and System Information (manager version, cartridge firmware version/git hash, board/region, flash info, free space, RTC)
 - **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
 
 ### Controls
@@ -276,6 +292,8 @@ led_g=0
 led_b=0
 screensaver_min=0
 screensaver_mode=signal_off
+protect_files=0
+settings_pin=
 ```
 
 Key|Values|Description
@@ -289,6 +307,8 @@ Key|Values|Description
 `led_r`, `led_g`, `led_b`|`0`–`100`|Cartridge RGB LED channel brightness in percent (default: `0`)
 `screensaver_min`|`0` (`off`), `1`, `3`, `5`, `10`, `15`, `30`|Idle timeout in minutes before turning off display output (default: `0` / Off)
 `screensaver_mode`|`signal_off`, `black`|`signal_off` disables VI sync so monitors/TVs enter standby; `black` blanks the frame while keeping video sync (default: `signal_off`)
+`protect_files`|`0`, `1`|When `1`, disables creating, renaming, and deleting files/folders and menu config changes (default: `0`)
+`settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; stored as plain text in `/n64cart.cfg` so it can be viewed or cleared from a PC if forgotten (default: empty)
 
 ## Cartridge utility
 

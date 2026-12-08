@@ -36,6 +36,29 @@
 #define N64CART_RTC		0x1fd01024
 #define N64CART_FW_VER		0x1fd01028
 #define N64CART_FW_HASH		0x1fd0102c
+#define N64CART_ID		0x1fd01030
+#define N64CART_HW_CAPS		0x1fd01034
+
+#define N64CART_ID_MAGIC	0x4E363443u /* "N64C" */
+
+#define N64CART_BOARD_MASK	0x0000000Fu
+#define N64CART_BOARD_UNKNOWN	0u
+#define N64CART_BOARD_V2	1u
+#define N64CART_BOARD_V3	2u
+#define N64CART_BOARD_PICO	3u
+#define N64CART_BOARD_PICO_LITE	4u
+
+#define N64CART_REGION_MASK	0x000000F0u
+#define N64CART_REGION_NTSC	0x00000000u
+#define N64CART_REGION_PAL	0x00000010u
+
+#define N64CART_CAP_LED		0x00000100u
+#define N64CART_CAP_RGB_LED	0x00000200u
+#define N64CART_CAP_UART	0x00000400u
+#define N64CART_CAP_USB		0x00000800u
+#define N64CART_CAP_FLASH_ADDR32 0x00001000u
+#define N64CART_CAP_SI_EEPROM_RTC 0x00002000u
+#define N64CART_CAP_SRAM_256K	0x00004000u
 
 #define N64CART_USB_IRQ		0x8000
 #define N64CART_USB_BSWAP32 0x0080
@@ -86,6 +109,15 @@ uint32_t flash_read32(uint32_t addr);
 uint32_t n64cart_fw_size(void);
 uint32_t n64cart_fw_version(void);
 uint32_t n64cart_fw_hash(void);
+bool n64cart_detect(void);
+uint32_t n64cart_id(void);
+uint32_t n64cart_hw_caps(void);
+const char *n64cart_board_name(uint32_t hw_caps);
+bool n64cart_has_flash_addr32(void);
+bool n64cart_has_uart(void);
+bool n64cart_has_led(void);
+bool n64cart_has_rgb_led(void);
+bool n64cart_has_usb(void);
 
 void n64cart_sram_lock(void);
 void n64cart_sram_unlock(void);

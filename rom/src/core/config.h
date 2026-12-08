@@ -11,6 +11,7 @@
 
 #define CONFIG_FILE_PATH                 "/n64cart.cfg"
 #define CONFIG_PATH_MAX                  256
+#define CONFIG_PIN_LEN                   4
 #define CONFIG_AUTOBOOT_DELAY_MIN_MS     500
 #define CONFIG_AUTOBOOT_DELAY_MAX_MS     5000
 #define CONFIG_AUTOBOOT_DELAY_STEP_MS    500
@@ -42,6 +43,8 @@ typedef struct {
     uint8_t led_b;      /* 0..100 percent */
     uint16_t screensaver_min;
     config_ss_mode_t screensaver_mode;
+    bool protect_files;
+    char settings_pin[CONFIG_PIN_LEN + 1];
 } manager_config_t;
 
 int config_save_type_count(void);
@@ -79,3 +82,6 @@ void config_set_ui_opacity(uint8_t opacity_pct);
 void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct);
 void config_set_screensaver_min(uint16_t minutes);
 void config_set_screensaver_mode(config_ss_mode_t mode);
+void config_set_protect_files(bool enable);
+void config_set_settings_pin(const char *pin);
+bool config_has_settings_pin(void);

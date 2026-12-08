@@ -16,16 +16,16 @@ CFLAGS += -DWITH_FONT_FILE=\"$(CURDIR)/$(BUILD_DIR)/wy700font-regular.h\"
 
 CFLAGS += -DFIRMWARE_VERSION=$(shell sed -n 's/.*FIRMWARE_VERSION.*\(0x[0-9a-fA-F]*\).*/\1/p' ../fw/CMakeLists.txt) -DGIT_HASH=\"$(shell git log -1 --format=%h)\"
 
+ifeq (v2,$(BOARD))
+CFLAGS += -DDISABLE_RGB_LED
+endif
+
 ifeq (pico,$(BOARD))
-CFLAGS += -DDISABLE_FLASH_ADDR_32=1
+CFLAGS += -DDISABLE_FLASH_ADDR_32=1 -DDISABLE_RGB_LED
 endif
 
 ifeq (pico-lite,$(BOARD))
-CFLAGS += -DDISABLE_FLASH_ADDR_32=1 -DDISABLE_UART
-endif
-
-ifeq (y,$(NO_FILE_DELETION))
-CFLAGS += -DNO_FILE_DELETION
+CFLAGS += -DDISABLE_FLASH_ADDR_32=1 -DDISABLE_UART -DDISABLE_RGB_LED
 endif
 
 RSVG_CONVERT ?= $(shell command -v rsvg-convert 2>/dev/null)

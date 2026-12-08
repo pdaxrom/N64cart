@@ -20,6 +20,7 @@
 #include "ui/ui_datetime.h"
 #include "ui/ui_list.h"
 #include "ui/ui_msgbox.h"
+#include "ui/ui_pin.h"
 #include "ui/ui_popup.h"
 #include "ui/ui_rgb.h"
 #include "ui/ui_theme.h"
@@ -36,6 +37,8 @@ enum {
     SET_AUTOBOOT_DELAY,
     SET_RTC_TIME,
     SET_LED_CTRL,
+    SET_PROTECT_FILES,
+    SET_SETTINGS_PIN,
     SET_SYSTEM_INFO,
     SET_COUNT,
 };
@@ -114,6 +117,10 @@ static bool hint_marquee_step(hint_marquee_t *hm, int selected, const char *text
 
 typedef struct {
     bool has_expansion;
+    bool has_led;
+    bool has_rgb_led;
+    int items[SET_COUNT];
+    int item_count;
     char rtc_str[24];
 } settings_state_t;
 
@@ -140,9 +147,11 @@ static void show_system_info(void)
 
     uint32_t fw_ver = n64cart_fw_version();
     uint32_t fw_hash = n64cart_fw_hash();
+    uint32_t hw_caps = n64cart_hw_caps();
 
     char line_mgr[48];
     char line_fw[48];
+    char line_board[48];
     char line_tv[48];
     char line_res[48];
     char line_flash[48];
@@ -163,6 +172,14 @@ static void show_system_info(void)
         snprintf(line_fw, sizeof(line_fw), "Cart FW: legacy (<1.14)");
     }
 
+    if (hw_caps != 0) {
+        const char *cic_reg = ((hw_caps & N64CART_REGION_MASK) == N64CART_REGION_PAL) ? "PAL" : "NTSC";
+        snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s)",
+                 n64cart_board_name(hw_caps), cic_reg);
+    } else {
+        line_board[0] = '\0';
+    }
+
     snprintf(line_tv, sizeof(line_tv), "Video: %s  RDRAM: %d MB",
              tv_str, is_memory_expanded() ? 8 : 4);
     snprintf(line_res, sizeof(line_res), "Display: %dx%d", ui_width(), ui_height());
@@ -174,18 +191,21 @@ static void show_system_info(void)
     snprintf(line_romfs, sizeof(line_romfs), "ROMFS Free: %s", free_str);
     snprintf(line_rtc, sizeof(line_rtc), "RTC: %s", rtc_buf);
 
-    const char *lines[] = {
-        line_mgr,
-        line_fw,
-        line_tv,
-        line_res,
-        line_flash,
-        line_romfs,
-        line_rtc,
-        "(c) sashz /pdaXrom.org/ 2022-2026",
-    };
+    const char *lines[9];
+    int line_count = 0;
+    lines[line_count++] = line_mgr;
+    lines[line_count++] = line_fw;
+    if (line_board[0] != '\0') {
+        lines[line_count++] = line_board;
+    }
+    lines[line_count++] = line_tv;
+    lines[line_count++] = line_res;
+    lines[line_count++] = line_flash;
+    lines[line_count++] = line_romfs;
+    lines[line_count++] = line_rtc;
+    lines[line_count++] = "(c) sashz /pdaXrom.org/ 2022-2026";
 
-    ui_msgbox_lines("System Information", lines, (int)(sizeof(lines) / sizeof(lines[0])));
+    ui_msgbox_lines("System Information", lines, line_count);
 }
 
 static void settings_row_cb(int index, char *left_buf, size_t left_size,
@@ -196,7 +216,11 @@ static void settings_row_cb(int index, char *left_buf, size_t left_size,
     const manager_config_t *cfg = config_get();
     *fg_color = UI_COL_TEXT;
 
-    switch (index) {
+    if (index < 0 || index >= st->item_count) {
+        return;
+    }
+
+    switch (st->items[index]) {
     case SET_DEFAULT_SAVE:
         romfs_mgr_safe_copy(left_buf, left_size, "Default Save");
         snprintf(right_buf, right_size, "< %s >", config_save_type_label(cfg->default_save_idx));
@@ -257,19 +281,27 @@ static void settings_row_cb(int index, char *left_buf, size_t left_size,
         romfs_mgr_safe_copy(right_buf, right_size, st->rtc_str);
         break;
     case SET_LED_CTRL:
-#ifdef DISABLE_RGB_LED
-        romfs_mgr_safe_copy(left_buf, left_size, "Cartridge LED");
-        snprintf(right_buf, right_size, "< %s >",
-                 (cfg->led_r || cfg->led_g || cfg->led_b) ? "On" : "Off");
-#else
-        romfs_mgr_safe_copy(left_buf, left_size, "LED Brightness");
-        if (cfg->led_r == 0 && cfg->led_g == 0 && cfg->led_b == 0) {
-            romfs_mgr_safe_copy(right_buf, right_size, "Off");
+        if (!st->has_rgb_led) {
+            romfs_mgr_safe_copy(left_buf, left_size, "Cartridge LED");
+            snprintf(right_buf, right_size, "< %s >",
+                     (cfg->led_r || cfg->led_g || cfg->led_b) ? "On" : "Off");
         } else {
-            snprintf(right_buf, right_size, "%u/%u/%u%%",
-                     (unsigned)cfg->led_r, (unsigned)cfg->led_g, (unsigned)cfg->led_b);
+            romfs_mgr_safe_copy(left_buf, left_size, "LED Brightness");
+            if (cfg->led_r == 0 && cfg->led_g == 0 && cfg->led_b == 0) {
+                romfs_mgr_safe_copy(right_buf, right_size, "Off");
+            } else {
+                snprintf(right_buf, right_size, "%u/%u/%u%%",
+                         (unsigned)cfg->led_r, (unsigned)cfg->led_g, (unsigned)cfg->led_b);
+            }
         }
-#endif
+        break;
+    case SET_PROTECT_FILES:
+        romfs_mgr_safe_copy(left_buf, left_size, "Protect Files");
+        snprintf(right_buf, right_size, "< %s >", cfg->protect_files ? "On" : "Off");
+        break;
+    case SET_SETTINGS_PIN:
+        romfs_mgr_safe_copy(left_buf, left_size, "Settings PIN");
+        romfs_mgr_safe_copy(right_buf, right_size, config_has_settings_pin() ? "****" : "Off");
         break;
     case SET_SYSTEM_INFO:
         romfs_mgr_safe_copy(left_buf, left_size, "System Info");
@@ -299,13 +331,13 @@ static config_res_t cycle_resolution(config_res_t cur, int dir, bool has_expansi
     return order[(idx + dir + 3) % 3];
 }
 
-static const char *hint_for_item(int selected, bool has_expansion)
+static const char *hint_for_item(int item_id, const settings_state_t *st)
 {
-    switch (selected) {
+    switch (item_id) {
     case SET_DEFAULT_SAVE:
         return "Default save for unknown ROMs";
     case SET_RESOLUTION:
-        return has_expansion ? "Restarts manager on save" : "Requires Expansion Pak for 640";
+        return st->has_expansion ? "Restarts manager on save" : "Requires Expansion Pak for 640";
     case SET_UI_OPACITY:
         return "Hold L/R to accelerate (0-100%)";
     case SET_BACKGROUND:
@@ -321,11 +353,11 @@ static const char *hint_for_item(int selected, bool has_expansion)
     case SET_RTC_TIME:
         return "Press A to edit cart RTC clock";
     case SET_LED_CTRL:
-#ifdef DISABLE_RGB_LED
-        return "Toggle cartridge status LED";
-#else
-        return "Press A to adjust R/G/B (0-100%)";
-#endif
+        return st->has_rgb_led ? "Press A to adjust R/G/B (0-100%)" : "Toggle cartridge status LED";
+    case SET_PROTECT_FILES:
+        return "Block rename, delete, mkdir & menu edits";
+    case SET_SETTINGS_PIN:
+        return "Require 4-digit PIN to open Settings";
     case SET_SYSTEM_INFO:
         return "View hardware, flash & firmware";
     default:
@@ -333,17 +365,45 @@ static const char *hint_for_item(int selected, bool has_expansion)
     }
 }
 
-static void settings_mark_row_dirty(const ui_list_t *list, int cx, int cy, int cw, int idx)
+static void settings_mark_item_dirty(const settings_state_t *st, const ui_list_t *list,
+                                     int cx, int cy, int cw, int item_id)
 {
-    if (idx >= list->top && idx < list->top + list->visible_rows) {
-        ui_dirty_add(cx, cy + (idx - list->top) * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+    for (int i = 0; i < st->item_count; i++) {
+        if (st->items[i] == item_id) {
+            if (i >= list->top && i < list->top + list->visible_rows) {
+                ui_dirty_add(cx, cy + (i - list->top) * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+            }
+            break;
+        }
     }
 }
 
 void screen_settings_open(void)
 {
+    if (config_has_settings_pin()) {
+        char entered[CONFIG_PIN_LEN + 1];
+        if (!ui_pin_input("Settings Locked", "Enter 4-digit PIN", entered, true)) {
+            ui_dirty_all();
+            return;
+        }
+        if (strcmp(entered, config_get()->settings_pin) != 0) {
+            ui_msgbox_error("Access Denied", "Incorrect PIN!", NULL);
+            ui_dirty_all();
+            return;
+        }
+    }
+
     settings_state_t st;
     st.has_expansion = is_memory_expanded();
+    st.has_led = n64cart_has_led();
+    st.has_rgb_led = n64cart_has_rgb_led();
+    st.item_count = 0;
+    for (int i = 0; i < SET_COUNT; i++) {
+        if (i == SET_LED_CTRL && !st.has_led) {
+            continue;
+        }
+        st.items[st.item_count++] = i;
+    }
     st.rtc_str[0] = '\0';
 
     char prev_rtc_str[24] = { 0 };
@@ -369,7 +429,7 @@ void screen_settings_open(void)
     int hint_y = win.y + win.h - 29;
 
     ui_list_t list;
-    ui_list_init(&list, SET_COUNT, 9);
+    ui_list_init(&list, st.item_count, 9);
 
     hint_marquee_t hint_marquee;
     hint_marquee_reset(&hint_marquee, list.selected);
@@ -405,18 +465,21 @@ void screen_settings_open(void)
             dir = 1;
         }
 
+        int sel_item = (list.selected >= 0 && list.selected < st.item_count)
+                       ? st.items[list.selected] : -1;
+
         const manager_config_t *cfg = config_get();
         if (dir != 0) {
-            switch (list.selected) {
+            switch (sel_item) {
             case SET_DEFAULT_SAVE: {
                 int cnt = config_save_type_count();
                 config_set_default_save((cfg->default_save_idx + dir + cnt) % cnt);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_DEFAULT_SAVE);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_DEFAULT_SAVE);
                 break;
             }
             case SET_RESOLUTION:
                 config_set_resolution(cycle_resolution(cfg->resolution, dir, st.has_expansion));
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_RESOLUTION);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_RESOLUTION);
                 break;
             case SET_UI_OPACITY: {
                 int step = ui_accel_step(&in);
@@ -438,14 +501,14 @@ void screen_settings_open(void)
                 int next_idx = (idx + dir + cnt) % cnt;
                 config_set_screensaver_min(config_screensaver_preset_min(next_idx));
                 ui_screensaver_reset();
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_SCREENSAVER);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_SCREENSAVER_MODE);
                 break;
             }
             case SET_SCREENSAVER_MODE:
                 config_set_screensaver_mode(cfg->screensaver_mode == CONFIG_SS_SIGNAL_OFF
                                             ? CONFIG_SS_BLACK : CONFIG_SS_SIGNAL_OFF);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_SCREENSAVER_MODE);
                 break;
             case SET_AUTOBOOT_DELAY: {
                 int next = (int)cfg->autoboot_delay_ms + dir * CONFIG_AUTOBOOT_DELAY_STEP_MS;
@@ -455,18 +518,21 @@ void screen_settings_open(void)
                     next = CONFIG_AUTOBOOT_DELAY_MIN_MS;
                 }
                 config_set_autoboot_delay_ms((uint32_t)next);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_AUTOBOOT_DELAY);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_AUTOBOOT_DELAY);
                 break;
             }
-#ifdef DISABLE_RGB_LED
-            case SET_LED_CTRL: {
-                bool on = (cfg->led_r || cfg->led_g || cfg->led_b);
-                uint8_t v = on ? 0 : 100;
-                config_set_led_rgb(v, v, v);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_LED_CTRL);
+            case SET_LED_CTRL:
+                if (!st.has_rgb_led) {
+                    bool on = (cfg->led_r || cfg->led_g || cfg->led_b);
+                    uint8_t v = on ? 0 : 100;
+                    config_set_led_rgb(v, v, v);
+                    settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_LED_CTRL);
+                }
                 break;
-            }
-#endif
+            case SET_PROTECT_FILES:
+                config_set_protect_files(!cfg->protect_files);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_PROTECT_FILES);
+                break;
             default:
                 break;
             }
@@ -474,16 +540,16 @@ void screen_settings_open(void)
 
         if (in.pressed.a) {
             cfg = config_get();
-            switch (list.selected) {
+            switch (sel_item) {
             case SET_DEFAULT_SAVE: {
                 int cnt = config_save_type_count();
                 config_set_default_save((cfg->default_save_idx + 1) % cnt);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_DEFAULT_SAVE);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_DEFAULT_SAVE);
                 break;
             }
             case SET_RESOLUTION:
                 config_set_resolution(cycle_resolution(cfg->resolution, 1, st.has_expansion));
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_RESOLUTION);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_RESOLUTION);
                 break;
             case SET_UI_OPACITY: {
                 int next = ((int)cfg->ui_opacity / 10 + 1) * 10;
@@ -514,14 +580,14 @@ void screen_settings_open(void)
                 int idx = config_screensaver_preset_index(cfg->screensaver_min);
                 config_set_screensaver_min(config_screensaver_preset_min((idx + 1) % cnt));
                 ui_screensaver_reset();
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_SCREENSAVER);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_SCREENSAVER_MODE);
                 break;
             }
             case SET_SCREENSAVER_MODE:
                 config_set_screensaver_mode(cfg->screensaver_mode == CONFIG_SS_SIGNAL_OFF
                                             ? CONFIG_SS_BLACK : CONFIG_SS_SIGNAL_OFF);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_SCREENSAVER_MODE);
                 break;
             case SET_AUTOBOOT_ROM:
                 if (cfg->autoboot[0] != '\0') {
@@ -542,7 +608,7 @@ void screen_settings_open(void)
                     next = CONFIG_AUTOBOOT_DELAY_MIN_MS;
                 }
                 config_set_autoboot_delay_ms((uint32_t)next);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_AUTOBOOT_DELAY);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_AUTOBOOT_DELAY);
                 break;
             }
             case SET_RTC_TIME: {
@@ -554,23 +620,51 @@ void screen_settings_open(void)
                 ui_dirty_all();
                 break;
             }
-            case SET_LED_CTRL: {
-#ifdef DISABLE_RGB_LED
-                bool on = (cfg->led_r || cfg->led_g || cfg->led_b);
-                uint8_t v = on ? 0 : 100;
-                config_set_led_rgb(v, v, v);
-                settings_mark_row_dirty(&list, cx, cy, cw, SET_LED_CTRL);
-#else
-                uint8_t r = cfg->led_r;
-                uint8_t g = cfg->led_g;
-                uint8_t b = cfg->led_b;
-                if (ui_rgb_edit("LED Brightness (RGB)", &r, &g, &b, led_preview_cb, NULL)) {
-                    config_set_led_rgb(r, g, b);
+            case SET_LED_CTRL:
+                if (!st.has_rgb_led) {
+                    bool on = (cfg->led_r || cfg->led_g || cfg->led_b);
+                    uint8_t v = on ? 0 : 100;
+                    config_set_led_rgb(v, v, v);
+                    settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_LED_CTRL);
+                } else {
+                    uint8_t r = cfg->led_r;
+                    uint8_t g = cfg->led_g;
+                    uint8_t b = cfg->led_b;
+                    if (ui_rgb_edit("LED Brightness (RGB)", &r, &g, &b, led_preview_cb, NULL)) {
+                        config_set_led_rgb(r, g, b);
+                    }
+                    ui_dirty_all();
                 }
-                ui_dirty_all();
-#endif
                 break;
-            }
+            case SET_PROTECT_FILES:
+                config_set_protect_files(!cfg->protect_files);
+                settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_PROTECT_FILES);
+                break;
+            case SET_SETTINGS_PIN:
+                if (!config_has_settings_pin()) {
+                    char new_pin[CONFIG_PIN_LEN + 1];
+                    if (ui_pin_input("Set Settings PIN", "Choose 4-digit PIN", new_pin, false)) {
+                        config_set_settings_pin(new_pin);
+                    }
+                    ui_dirty_all();
+                } else {
+                    static const char *const items[] = {
+                        "Change PIN",
+                        "Disable PIN",
+                        "Cancel",
+                    };
+                    int sel = ui_popup_run("Settings PIN", items, 3);
+                    if (sel == 0) {
+                        char new_pin[CONFIG_PIN_LEN + 1];
+                        if (ui_pin_input("Change Settings PIN", "Choose new 4-digit PIN", new_pin, false)) {
+                            config_set_settings_pin(new_pin);
+                        }
+                    } else if (sel == 1) {
+                        config_set_settings_pin("");
+                    }
+                    ui_dirty_all();
+                }
+                break;
             case SET_SYSTEM_INFO:
                 show_system_info();
                 ui_dirty_all();
@@ -584,7 +678,7 @@ void screen_settings_open(void)
         snprintf(st.rtc_str, sizeof(st.rtc_str), "%02d:%02d:%02d", now.hour, now.min, now.sec);
         if (strcmp(st.rtc_str, prev_rtc_str) != 0) {
             romfs_mgr_safe_copy(prev_rtc_str, sizeof(prev_rtc_str), st.rtc_str);
-            settings_mark_row_dirty(&list, cx, cy, cw, SET_RTC_TIME);
+            settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_RTC_TIME);
         }
 
         bool cur_dirty = config_is_dirty();
@@ -594,7 +688,7 @@ void screen_settings_open(void)
             ui_dirty_add(win.x + win.w - 96, win.y + 1, 95, 16);
         }
 
-        const char *hint_str = hint_for_item(list.selected, st.has_expansion);
+        const char *hint_str = hint_for_item(sel_item, &st);
         hint_marquee_step(&hint_marquee, list.selected, hint_str, cx, hint_y, cw);
 
         if (ui_dirty_is_view_pending()) {
