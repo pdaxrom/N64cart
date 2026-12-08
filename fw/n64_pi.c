@@ -635,6 +635,9 @@ void n64_pi(void)
                         }
                     } while (true);
                 } else {
+                    /* Note: bank 0 uses the 128 KB mask so 256K/768K/1M SRAM all work
+                     * without a separate size bit in sys64_ctrl_reg (256K SRAM is not
+                     * mirrored at 0x08008000..0x0801FFFF). */
                     uint32_t bank = (last_addr >> 18) & 0x3;
                     uint32_t sram_base = bank ? (bank << 14) : 0;
                     uint32_t sram_mask = bank ? ((SRAM_256KBIT_SIZE >> 1) - 1) : ((SRAM_1MBIT_SIZE >> 1) - 1);

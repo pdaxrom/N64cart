@@ -65,8 +65,9 @@ The [romfs](fw/romfs) filesystem maps the sectors of stored files into a contigu
 - A UART port accessible from the N64 (not available on PicoCart64-lite)
 - USB passthrough to the N64
 - Emulation of 4/16 Kbit EEPROM
-- Emulation of 256 Kbit / 1 Mbit SRAM
-- Emulation of 1 Mbit FlashRAM (29L1100)
+- Emulation of 256 Kbit / 768 Kbit / 1 Mbit SRAM (note: bank 0 uses a 128 KB address mask to support 256 Kbit, 768 Kbit, and linear 1 Mbit SRAM without a separate size flag, so 256 Kbit SRAM is not mirrored at `0x08008000..0x0801FFFF`)
+- Emulation of 1 Mbit FlashRAM (MX29L1100)
+- Emulation of Joybus RTC (auto-synced from host via `usb-romfs` / `ROMFS Manager` or set manually in ROM Manager; without a backup battery, time resets on cold power-off)
 - A USB utility for accessing files on the cartridge's flash chip
 
 ### Memory mapping
@@ -82,6 +83,8 @@ SYS_CTRL|0x1fd0100c|RW
 SSI_SR|0x1fd01010|RW
 SSI_DR0|0x1fd01014|RW
 FW_SIZE|0x1fd01018|R-
+USBCFG|0x1fd01020|RW
+RTC|0x1fd01024|RW
 
 #### UART_CTRL bits
 
@@ -251,6 +254,7 @@ Available commands (angle brackets indicate placeholders; square brackets indica
 ./usb-romfs push [--fix-rom] [--fix-pi-bus-speed[=12..FF]] <local filename> [<remote path>]
 ./usb-romfs pull <remote path> [<local filename>]
 ./usb-romfs free
+./usb-romfs rtc [sync|get]
 ```
 
 ### Remote access to the cartridge
