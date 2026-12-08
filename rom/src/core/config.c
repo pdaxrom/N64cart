@@ -121,6 +121,92 @@ bool config_effective_hires(void)
     return cfg.resolution != CONFIG_RES_320x240;
 }
 
+static const uint16_t screensaver_presets[] = { 0, 1, 3, 5, 10, 15, 30 };
+
+static const char *ss_mode_to_key(config_ss_mode_t mode)
+{
+    return (mode == CONFIG_SS_BLACK) ? "black" : "signal_off";
+}
+
+static config_ss_mode_t ss_mode_from_key(const char *val)
+{
+    if (!val) {
+        return CONFIG_SS_SIGNAL_OFF;
+    }
+    if (strcasecmp(val, "black") == 0 ||
+        strcasecmp(val, "blank") == 0 ||
+        strcasecmp(val, "black_screen") == 0) {
+        return CONFIG_SS_BLACK;
+    }
+    return CONFIG_SS_SIGNAL_OFF;
+}
+
+static uint16_t clamp_screensaver_min(long val)
+{
+    if (val <= 0) {
+        return 0;
+    }
+    if (val > 30) {
+        return 30;
+    }
+    return (uint16_t)val;
+}
+
+int config_screensaver_preset_count(void)
+{
+    return (int)(sizeof(screensaver_presets) / sizeof(screensaver_presets[0]));
+}
+
+uint16_t config_screensaver_preset_min(int idx)
+{
+    int cnt = config_screensaver_preset_count();
+    if (idx < 0 || idx >= cnt) {
+        return 0;
+    }
+    return screensaver_presets[idx];
+}
+
+int config_screensaver_preset_index(uint16_t minutes)
+{
+    int cnt = config_screensaver_preset_count();
+    for (int i = 0; i < cnt; i++) {
+        if (screensaver_presets[i] == minutes) {
+            return i;
+        }
+    }
+    int best = 0;
+    int best_diff = (int)minutes;
+    for (int i = 1; i < cnt; i++) {
+        int diff = (int)minutes - (int)screensaver_presets[i];
+        if (diff < 0) {
+            diff = -diff;
+        }
+        if (diff < best_diff) {
+            best_diff = diff;
+            best = i;
+        }
+    }
+    return best;
+}
+
+const char *config_screensaver_label(uint16_t minutes, char *buf, size_t size)
+{
+    if (!buf || size == 0) {
+        return "";
+    }
+    if (minutes == 0) {
+        snprintf(buf, size, "Off");
+    } else {
+        snprintf(buf, size, "%u min", (unsigned)minutes);
+    }
+    return buf;
+}
+
+const char *config_screensaver_mode_label(config_ss_mode_t mode)
+{
+    return (mode == CONFIG_SS_BLACK) ? "Black Screen" : "Signal Off";
+}
+
 static uint8_t clamp_pct(long val)
 {
     if (val < 0) {
@@ -210,6 +296,8 @@ void config_init_defaults(void)
     cfg.led_r = 0;
     cfg.led_g = 0;
     cfg.led_b = 0;
+    cfg.screensaver_min = 0;
+    cfg.screensaver_mode = CONFIG_SS_SIGNAL_OFF;
     cfg_dirty = false;
 }
 
@@ -257,6 +345,14 @@ static void parse_config_line(char *line)
         cfg.led_g = clamp_pct(strtol(val, NULL, 10));
     } else if (strcasecmp(key, "led_b") == 0) {
         cfg.led_b = clamp_pct(strtol(val, NULL, 10));
+    } else if (strcasecmp(key, "screensaver_min") == 0) {
+        if (strcasecmp(val, "off") == 0) {
+            cfg.screensaver_min = 0;
+        } else {
+            cfg.screensaver_min = clamp_screensaver_min(strtol(val, NULL, 10));
+        }
+    } else if (strcasecmp(key, "screensaver_mode") == 0) {
+        cfg.screensaver_mode = ss_mode_from_key(val);
     }
 }
 
@@ -303,9 +399,11 @@ bool config_load(void)
     }
 
     cfg_dirty = false;
-    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u bg='%s' auto='%s'",
+    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u ss=%u(%s) bg='%s' auto='%s'",
            config_save_type_key(cfg.default_save_idx), res_to_key(cfg.resolution),
-           cfg.ui_opacity, cfg.led_r, cfg.led_g, cfg.led_b, cfg.background, cfg.autoboot);
+           cfg.ui_opacity, cfg.led_r, cfg.led_g, cfg.led_b,
+           (unsigned)cfg.screensaver_min, ss_mode_to_key(cfg.screensaver_mode),
+           cfg.background, cfg.autoboot);
     return true;
 }
 
@@ -329,7 +427,9 @@ bool config_save(void)
                        "ui_opacity=%u\n"
                        "led_r=%u\n"
                        "led_g=%u\n"
-                       "led_b=%u\n",
+                       "led_b=%u\n"
+                       "screensaver_min=%u\n"
+                       "screensaver_mode=%s\n",
                        config_save_type_key(cfg.default_save_idx),
                        cfg.background,
                        cfg.autoboot,
@@ -338,7 +438,9 @@ bool config_save(void)
                        (unsigned)cfg.ui_opacity,
                        (unsigned)cfg.led_r,
                        (unsigned)cfg.led_g,
-                       (unsigned)cfg.led_b);
+                       (unsigned)cfg.led_b,
+                       (unsigned)cfg.screensaver_min,
+                       ss_mode_to_key(cfg.screensaver_mode));
     if (len <= 0 || (size_t)len >= sizeof(out_buf)) {
         syslog(LOG_ERR, "config: formatted buffer overflow");
         return false;
@@ -465,4 +567,24 @@ void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct)
         cfg_dirty = true;
     }
     config_apply_led(r, g, b);
+}
+
+void config_set_screensaver_min(uint16_t minutes)
+{
+    uint16_t clamped = clamp_screensaver_min((long)minutes);
+    if (cfg.screensaver_min != clamped) {
+        cfg.screensaver_min = clamped;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_screensaver_mode(config_ss_mode_t mode)
+{
+    if (mode != CONFIG_SS_BLACK) {
+        mode = CONFIG_SS_SIGNAL_OFF;
+    }
+    if (cfg.screensaver_mode != mode) {
+        cfg.screensaver_mode = mode;
+        cfg_dirty = true;
+    }
 }

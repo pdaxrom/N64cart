@@ -30,6 +30,8 @@ enum {
     SET_RESOLUTION,
     SET_UI_OPACITY,
     SET_BACKGROUND,
+    SET_SCREENSAVER,
+    SET_SCREENSAVER_MODE,
     SET_AUTOBOOT_ROM,
     SET_AUTOBOOT_DELAY,
     SET_RTC_TIME,
@@ -38,7 +40,77 @@ enum {
     SET_COUNT,
 };
 
-#define SETTINGS_ROW_H 16
+#define SETTINGS_ROW_H          16
+#define HINT_MARQUEE_HOLD_START 450
+#define HINT_MARQUEE_HOLD_END   650
+#define HINT_MARQUEE_STEP_MS    28
+
+typedef struct {
+    int px;
+    int dir;
+    uint32_t last_tick;
+    uint32_t hold_until;
+    int last_selected;
+} hint_marquee_t;
+
+static void hint_marquee_reset(hint_marquee_t *hm, int selected)
+{
+    uint32_t now = TICKS_READ();
+    hm->px = 0;
+    hm->dir = 1;
+    hm->last_tick = now;
+    hm->hold_until = now + TICKS_FROM_MS(HINT_MARQUEE_HOLD_START);
+    hm->last_selected = selected;
+}
+
+static bool hint_marquee_step(hint_marquee_t *hm, int selected, const char *text,
+                              int cx, int hint_y, int cw)
+{
+    if (hm->last_selected != selected) {
+        hint_marquee_reset(hm, selected);
+    }
+
+    int str_w = text ? (int)strlen(text) * UI_FONT_W : 0;
+    if (cw <= 0 || str_w <= cw) {
+        return false;
+    }
+
+    uint32_t now = TICKS_READ();
+    if (TICKS_BEFORE(now, hm->hold_until)) {
+        hm->last_tick = now;
+        return false;
+    }
+
+    uint32_t elapsed = TICKS_DISTANCE(hm->last_tick, now);
+    uint32_t step_ticks = TICKS_FROM_MS(HINT_MARQUEE_STEP_MS);
+    int steps = (int)(elapsed / step_ticks);
+    if (steps <= 0) {
+        return false;
+    }
+    if (steps > 4) {
+        steps = 4;
+    }
+
+    int max_offset = str_w - cw + 4;
+    int prev_px = hm->px;
+    hm->last_tick = now;
+    hm->px += hm->dir * steps;
+    if (hm->px >= max_offset) {
+        hm->px = max_offset;
+        hm->dir = -1;
+        hm->hold_until = now + TICKS_FROM_MS(HINT_MARQUEE_HOLD_END);
+    } else if (hm->px <= 0) {
+        hm->px = 0;
+        hm->dir = 1;
+        hm->hold_until = now + TICKS_FROM_MS(HINT_MARQUEE_HOLD_START);
+    }
+
+    if (hm->px != prev_px) {
+        ui_dirty_add(cx, hint_y - 1, cw, 11);
+        return true;
+    }
+    return false;
+}
 
 typedef struct {
     bool has_expansion;
@@ -149,6 +221,21 @@ static void settings_row_cb(int index, char *left_buf, size_t left_size,
             romfs_mgr_safe_copy(right_buf, right_size, short_bg);
         }
         break;
+    case SET_SCREENSAVER: {
+        char ss_buf[16];
+        romfs_mgr_safe_copy(left_buf, left_size, "Screensaver");
+        snprintf(right_buf, right_size, "< %s >",
+                 config_screensaver_label(cfg->screensaver_min, ss_buf, sizeof(ss_buf)));
+        break;
+    }
+    case SET_SCREENSAVER_MODE:
+        romfs_mgr_safe_copy(left_buf, left_size, "Saver Mode");
+        snprintf(right_buf, right_size, "< %s >",
+                 config_screensaver_mode_label(cfg->screensaver_mode));
+        if (cfg->screensaver_min == 0) {
+            *fg_color = UI_COL_TEXT_DIM;
+        }
+        break;
     case SET_AUTOBOOT_ROM:
         romfs_mgr_safe_copy(left_buf, left_size, "Autoboot ROM");
         if (cfg->autoboot[0] != '\0') {
@@ -223,6 +310,10 @@ static const char *hint_for_item(int selected, bool has_expansion)
         return "Hold L/R to accelerate (0-100%)";
     case SET_BACKGROUND:
         return "Pick image in browser or viewer";
+    case SET_SCREENSAVER:
+        return "Blank display after idle timeout";
+    case SET_SCREENSAVER_MODE:
+        return "Signal Off sleeps TV; Black keeps sync";
     case SET_AUTOBOOT_ROM:
         return "Set ROM via Start menu in browser";
     case SET_AUTOBOOT_DELAY:
@@ -239,6 +330,13 @@ static const char *hint_for_item(int selected, bool has_expansion)
         return "View hardware, flash & firmware";
     default:
         return "";
+    }
+}
+
+static void settings_mark_row_dirty(const ui_list_t *list, int cx, int cy, int cw, int idx)
+{
+    if (idx >= list->top && idx < list->top + list->visible_rows) {
+        ui_dirty_add(cx, cy + (idx - list->top) * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
     }
 }
 
@@ -273,6 +371,9 @@ void screen_settings_open(void)
     ui_list_t list;
     ui_list_init(&list, SET_COUNT, 9);
 
+    hint_marquee_t hint_marquee;
+    hint_marquee_reset(&hint_marquee, list.selected);
+
     ui_dirty_all();
 
     while (1) {
@@ -293,6 +394,7 @@ void screen_settings_open(void)
         }
 
         if (ui_list_handle_input_dirty(&list, &in, cx, cy, cw, SETTINGS_ROW_H)) {
+            hint_marquee_reset(&hint_marquee, list.selected);
             ui_dirty_add(cx, hint_y - 1, cw, 11);
         }
 
@@ -309,12 +411,12 @@ void screen_settings_open(void)
             case SET_DEFAULT_SAVE: {
                 int cnt = config_save_type_count();
                 config_set_default_save((cfg->default_save_idx + dir + cnt) % cnt);
-                ui_dirty_add(cx, cy + SET_DEFAULT_SAVE * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_DEFAULT_SAVE);
                 break;
             }
             case SET_RESOLUTION:
                 config_set_resolution(cycle_resolution(cfg->resolution, dir, st.has_expansion));
-                ui_dirty_add(cx, cy + SET_RESOLUTION * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_RESOLUTION);
                 break;
             case SET_UI_OPACITY: {
                 int step = ui_accel_step(&in);
@@ -330,6 +432,21 @@ void screen_settings_open(void)
                 }
                 break;
             }
+            case SET_SCREENSAVER: {
+                int cnt = config_screensaver_preset_count();
+                int idx = config_screensaver_preset_index(cfg->screensaver_min);
+                int next_idx = (idx + dir + cnt) % cnt;
+                config_set_screensaver_min(config_screensaver_preset_min(next_idx));
+                ui_screensaver_reset();
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                break;
+            }
+            case SET_SCREENSAVER_MODE:
+                config_set_screensaver_mode(cfg->screensaver_mode == CONFIG_SS_SIGNAL_OFF
+                                            ? CONFIG_SS_BLACK : CONFIG_SS_SIGNAL_OFF);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                break;
             case SET_AUTOBOOT_DELAY: {
                 int next = (int)cfg->autoboot_delay_ms + dir * CONFIG_AUTOBOOT_DELAY_STEP_MS;
                 if (next < CONFIG_AUTOBOOT_DELAY_MIN_MS) {
@@ -338,7 +455,7 @@ void screen_settings_open(void)
                     next = CONFIG_AUTOBOOT_DELAY_MIN_MS;
                 }
                 config_set_autoboot_delay_ms((uint32_t)next);
-                ui_dirty_add(cx, cy + SET_AUTOBOOT_DELAY * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_AUTOBOOT_DELAY);
                 break;
             }
 #ifdef DISABLE_RGB_LED
@@ -346,7 +463,7 @@ void screen_settings_open(void)
                 bool on = (cfg->led_r || cfg->led_g || cfg->led_b);
                 uint8_t v = on ? 0 : 100;
                 config_set_led_rgb(v, v, v);
-                ui_dirty_add(cx, cy + SET_LED_CTRL * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_LED_CTRL);
                 break;
             }
 #endif
@@ -361,12 +478,12 @@ void screen_settings_open(void)
             case SET_DEFAULT_SAVE: {
                 int cnt = config_save_type_count();
                 config_set_default_save((cfg->default_save_idx + 1) % cnt);
-                ui_dirty_add(cx, cy + SET_DEFAULT_SAVE * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_DEFAULT_SAVE);
                 break;
             }
             case SET_RESOLUTION:
                 config_set_resolution(cycle_resolution(cfg->resolution, 1, st.has_expansion));
-                ui_dirty_add(cx, cy + SET_RESOLUTION * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_RESOLUTION);
                 break;
             case SET_UI_OPACITY: {
                 int next = ((int)cfg->ui_opacity / 10 + 1) * 10;
@@ -392,6 +509,20 @@ void screen_settings_open(void)
                 ui_dirty_all();
                 break;
             }
+            case SET_SCREENSAVER: {
+                int cnt = config_screensaver_preset_count();
+                int idx = config_screensaver_preset_index(cfg->screensaver_min);
+                config_set_screensaver_min(config_screensaver_preset_min((idx + 1) % cnt));
+                ui_screensaver_reset();
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                break;
+            }
+            case SET_SCREENSAVER_MODE:
+                config_set_screensaver_mode(cfg->screensaver_mode == CONFIG_SS_SIGNAL_OFF
+                                            ? CONFIG_SS_BLACK : CONFIG_SS_SIGNAL_OFF);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_SCREENSAVER_MODE);
+                break;
             case SET_AUTOBOOT_ROM:
                 if (cfg->autoboot[0] != '\0') {
                     static const char *const items[] = { "Clear Autoboot", "Cancel" };
@@ -411,7 +542,7 @@ void screen_settings_open(void)
                     next = CONFIG_AUTOBOOT_DELAY_MIN_MS;
                 }
                 config_set_autoboot_delay_ms((uint32_t)next);
-                ui_dirty_add(cx, cy + SET_AUTOBOOT_DELAY * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_AUTOBOOT_DELAY);
                 break;
             }
             case SET_RTC_TIME: {
@@ -428,7 +559,7 @@ void screen_settings_open(void)
                 bool on = (cfg->led_r || cfg->led_g || cfg->led_b);
                 uint8_t v = on ? 0 : 100;
                 config_set_led_rgb(v, v, v);
-                ui_dirty_add(cx, cy + SET_LED_CTRL * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                settings_mark_row_dirty(&list, cx, cy, cw, SET_LED_CTRL);
 #else
                 uint8_t r = cfg->led_r;
                 uint8_t g = cfg->led_g;
@@ -453,7 +584,7 @@ void screen_settings_open(void)
         snprintf(st.rtc_str, sizeof(st.rtc_str), "%02d:%02d:%02d", now.hour, now.min, now.sec);
         if (strcmp(st.rtc_str, prev_rtc_str) != 0) {
             romfs_mgr_safe_copy(prev_rtc_str, sizeof(prev_rtc_str), st.rtc_str);
-            ui_dirty_add(cx, cy + SET_RTC_TIME * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+            settings_mark_row_dirty(&list, cx, cy, cw, SET_RTC_TIME);
         }
 
         bool cur_dirty = config_is_dirty();
@@ -462,6 +593,9 @@ void screen_settings_open(void)
             prev_dirty = cur_dirty;
             ui_dirty_add(win.x + win.w - 96, win.y + 1, 95, 16);
         }
+
+        const char *hint_str = hint_for_item(list.selected, st.has_expansion);
+        hint_marquee_step(&hint_marquee, list.selected, hint_str, cx, hint_y, cw);
 
         if (ui_dirty_is_view_pending()) {
             ui_frame_t frame;
@@ -480,9 +614,13 @@ void screen_settings_open(void)
                     if (!frame.full_redraw) {
                         ui_window_clear_rect(frame.disp, &win, cx, hint_y - 1, cw, 11);
                     }
-                    ui_draw_text_centered(frame.disp, cx, cw, hint_y,
-                                          hint_for_item(list.selected, st.has_expansion),
-                                          UI_COL_TEXT_DIM);
+                    int hint_w = (int)strlen(hint_str) * UI_FONT_W;
+                    if (hint_w > cw) {
+                        ui_draw_text_clipped(frame.disp, cx, hint_y, cw, UI_FONT_H + 2,
+                                             -hint_marquee.px, hint_str, UI_COL_TEXT_DIM);
+                    } else {
+                        ui_draw_text_centered(frame.disp, cx, cw, hint_y, hint_str, UI_COL_TEXT_DIM);
+                    }
                 }
 
                 ui_render_end(&frame);

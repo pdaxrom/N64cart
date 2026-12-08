@@ -25,6 +25,11 @@ typedef enum {
     CONFIG_RES_320x240 = 2,
 } config_res_t;
 
+typedef enum {
+    CONFIG_SS_SIGNAL_OFF = 0,
+    CONFIG_SS_BLACK = 1,
+} config_ss_mode_t;
+
 typedef struct {
     int default_save_idx;
     char background[CONFIG_PATH_MAX];
@@ -35,6 +40,8 @@ typedef struct {
     uint8_t led_r;      /* 0..100 percent */
     uint8_t led_g;      /* 0..100 percent */
     uint8_t led_b;      /* 0..100 percent */
+    uint16_t screensaver_min;
+    config_ss_mode_t screensaver_mode;
 } manager_config_t;
 
 int config_save_type_count(void);
@@ -45,6 +52,12 @@ int config_save_type_from_key(const char *key);
 
 const char *config_res_label(config_res_t res, bool has_expansion);
 bool config_effective_hires(void);
+
+int config_screensaver_preset_count(void);
+uint16_t config_screensaver_preset_min(int idx);
+int config_screensaver_preset_index(uint16_t minutes);
+const char *config_screensaver_label(uint16_t minutes, char *buf, size_t size);
+const char *config_screensaver_mode_label(config_ss_mode_t mode);
 
 uint8_t config_opacity_to_alpha(uint8_t opacity_pct);
 uint8_t config_pct_to_u8(uint8_t pct);
@@ -64,3 +77,5 @@ void config_set_autoboot_delay_ms(uint32_t delay_ms);
 void config_set_resolution(config_res_t res);
 void config_set_ui_opacity(uint8_t opacity_pct);
 void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct);
+void config_set_screensaver_min(uint16_t minutes);
+void config_set_screensaver_mode(config_ss_mode_t mode);

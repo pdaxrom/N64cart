@@ -231,7 +231,7 @@ make -j
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
 - **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
 - **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
-- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Autoboot ROM & delay, RTC Date & Time, RGB LED brightness (`R`/`G`/`B`, `0–100%`), and System Information (manager version, cartridge firmware version/git hash, flash info, free space, RTC)
+- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, RGB LED brightness (`R`/`G`/`B`, `0–100%`), and System Information (manager version, cartridge firmware version/git hash, flash info, free space, RTC)
 - **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
 
 ### Controls
@@ -273,6 +273,8 @@ ui_opacity=70
 led_r=0
 led_g=0
 led_b=0
+screensaver_min=0
+screensaver_mode=signal_off
 ```
 
 Key|Values|Description
@@ -284,6 +286,8 @@ Key|Values|Description
 `resolution`|`auto`, `640x480`, `320x240`|UI resolution (`auto` selects `640x480` with Expansion Pak and `320x240` on 4 MB systems)
 `ui_opacity`|`0`–`100`|UI window background opacity in percent (default: `70`)
 `led_r`, `led_g`, `led_b`|`0`–`100`|Cartridge RGB LED channel brightness in percent (default: `0`)
+`screensaver_min`|`0` (`off`), `1`, `3`, `5`, `10`, `15`, `30`|Idle timeout in minutes before turning off display output (default: `0` / Off)
+`screensaver_mode`|`signal_off`, `black`|`signal_off` disables VI sync so monitors/TVs enter standby; `black` blanks the frame while keeping video sync (default: `signal_off`)
 
 ## Cartridge utility
 

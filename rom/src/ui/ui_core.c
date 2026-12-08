@@ -24,9 +24,11 @@
 #include "ui/ui_theme.h"
 
 /* Standard keyboard-like auto-repeat timing */
-#define UI_REPEAT_INITIAL_MS   450
-#define UI_REPEAT_RATE_MS      55
-#define UI_IDLE_POLL_MS        6
+#define UI_REPEAT_INITIAL_MS         450
+#define UI_REPEAT_RATE_MS            55
+#define UI_IDLE_POLL_MS              6
+#define UI_SCREENSAVER_SLEEP_POLL_MS 25
+#define UI_SCREENSAVER_STICK_THRESH  16
 
 static bool ui_hires_mode = false;
 static int scr_width = 320;
@@ -47,6 +49,15 @@ static uint32_t repeat_start_tick = 0;
 static uint32_t repeat_next_tick = 0;
 static int repeat_count = 0;
 static uint32_t last_poll_tick = 0;
+
+static uint32_t ss_last_tick = 0;
+static bool ss_tick_valid = false;
+static uint32_t ss_idle_ms = 0;
+static uint32_t ss_rem_ticks = 0;
+static bool ss_wake_suppress = false;
+static int8_t ss_prev_sx[JOYPAD_PORT_COUNT];
+static int8_t ss_prev_sy[JOYPAD_PORT_COUNT];
+static bool ss_stick_valid[JOYPAD_PORT_COUNT];
 
 typedef struct {
     bool full;
@@ -264,6 +275,7 @@ bool ui_init(bool is_hires)
 
     scr_width = display_get_width();
     scr_height = display_get_height();
+    ui_screensaver_reset();
     syslog(LOG_INFO, "ui: display %dx%d scale=%d", scr_width, scr_height, scr_scale);
     return bg_img_buffer != NULL;
 }
@@ -669,11 +681,255 @@ static void show_usb_splash_frame(display_context_t disp)
     ui_dirty_all();
 }
 
+void ui_screensaver_reset(void)
+{
+    ss_last_tick = TICKS_READ();
+    ss_tick_valid = true;
+    ss_idle_ms = 0;
+    ss_rem_ticks = 0;
+}
+
+static void screensaver_advance_idle(uint32_t now)
+{
+    if (!ss_tick_valid) {
+        ss_last_tick = now;
+        ss_tick_valid = true;
+        return;
+    }
+
+    uint32_t delta = (uint32_t)(now - ss_last_tick);
+    ss_last_tick = now;
+
+    uint32_t ticks_per_ms = TICKS_FROM_MS(1);
+    uint64_t total = (uint64_t)ss_rem_ticks + delta;
+    uint32_t add_ms = (uint32_t)(total / ticks_per_ms);
+    ss_rem_ticks = (uint32_t)(total % ticks_per_ms);
+    if (ss_idle_ms <= UINT32_MAX - add_ms) {
+        ss_idle_ms += add_ms;
+    } else {
+        ss_idle_ms = UINT32_MAX;
+    }
+}
+
+static bool screensaver_check_stick_delta(int port, int8_t sx, int8_t sy)
+{
+    if (!ss_stick_valid[port]) {
+        ss_prev_sx[port] = sx;
+        ss_prev_sy[port] = sy;
+        ss_stick_valid[port] = true;
+        return false;
+    }
+
+    int dx = (int)sx - (int)ss_prev_sx[port];
+    int dy = (int)sy - (int)ss_prev_sy[port];
+    if (dx < 0) {
+        dx = -dx;
+    }
+    if (dy < 0) {
+        dy = -dy;
+    }
+    if (dx >= UI_SCREENSAVER_STICK_THRESH || dy >= UI_SCREENSAVER_STICK_THRESH) {
+        ss_prev_sx[port] = sx;
+        ss_prev_sy[port] = sy;
+        return true;
+    }
+    return false;
+}
+
+static bool check_joypad_activity_normal(void)
+{
+    bool active = false;
+    for (int p = 0; p < JOYPAD_PORT_COUNT; p++) {
+        if (!joypad_is_connected((joypad_port_t)p)) {
+            ss_stick_valid[p] = false;
+            continue;
+        }
+        joypad_inputs_t ji = joypad_get_inputs((joypad_port_t)p);
+        if (ji.btn.raw != 0) {
+            active = true;
+        }
+        if (screensaver_check_stick_delta(p, ji.stick_x, ji.stick_y)) {
+            active = true;
+        }
+    }
+    return active;
+}
+
+/* Direct SI/Joybus poll used when VI is turned off (VBlank interrupts paused) */
+static bool poll_port_joybus_activity(int port)
+{
+    bool is_gcn = joypad_is_connected((joypad_port_t)port) &&
+                  (joypad_get_style((joypad_port_t)port) == JOYPAD_STYLE_GCN);
+
+    uint8_t input[JOYBUS_BLOCK_SIZE] = { 0 };
+    uint8_t output[JOYBUS_BLOCK_SIZE] = { 0 };
+    size_t i = (size_t)port;
+
+    if (is_gcn) {
+        input[i++] = 3;
+        input[i++] = 8;
+        input[i++] = 0x40;
+        input[i++] = 0x03;
+        input[i++] = 0x00;
+        size_t recv_off = i;
+        i += 8;
+        input[i] = 0xFE;
+        input[JOYBUS_BLOCK_SIZE - 1] = 0x01;
+
+        joybus_exec(input, output);
+        if (output[port + 1] & 0xC0u) {
+            ss_stick_valid[port] = false;
+            return false;
+        }
+        bool btn_pressed = ((output[recv_off] & 0x1Fu) != 0) ||
+                           ((output[recv_off + 1] & 0x7Fu) != 0);
+        int8_t sx = (int8_t)((int)output[recv_off + 2] - 128);
+        int8_t sy = (int8_t)((int)output[recv_off + 3] - 128);
+        bool stick_moved = screensaver_check_stick_delta(port, sx, sy);
+        return btn_pressed || stick_moved;
+    }
+
+    input[i++] = 1;
+    input[i++] = 4;
+    input[i++] = 0x01;
+    size_t recv_off = i;
+    i += 4;
+    input[i] = 0xFE;
+    input[JOYBUS_BLOCK_SIZE - 1] = 0x01;
+
+    joybus_exec(input, output);
+    if (output[port + 1] & 0xC0u) {
+        ss_stick_valid[port] = false;
+        return false;
+    }
+
+    uint16_t btns = ((uint16_t)output[recv_off] << 8) | output[recv_off + 1];
+    int8_t sx = (int8_t)output[recv_off + 2];
+    int8_t sy = (int8_t)output[recv_off + 3];
+    bool stick_moved = screensaver_check_stick_delta(port, sx, sy);
+    return (btns != 0) || stick_moved;
+}
+
+static bool check_joypad_activity_joybus(void)
+{
+    bool active = false;
+    for (int p = 0; p < JOYPAD_PORT_COUNT; p++) {
+        if (p != 0 && !joypad_is_connected((joypad_port_t)p)) {
+            ss_stick_valid[p] = false;
+            continue;
+        }
+        if (poll_port_joybus_activity(p)) {
+            active = true;
+        }
+    }
+    return active;
+}
+
+static void screensaver_blank_vblank_cb(void *arg)
+{
+    (void)arg;
+    vi_blank(true);
+}
+
+static void run_screensaver_sleep(config_ss_mode_t mode)
+{
+    syslog(LOG_INFO, "ui: screensaver enter (%s)", config_screensaver_mode_label(mode));
+
+    uint32_t saved_vi_ctrl = 0;
+    uint32_t saved_vi_intr = 2;
+    if (mode == CONFIG_SS_BLACK) {
+        /* Register after display's vblank handler so blank_mode stays active
+         * even though __display_callback calls vi_show() every vblank. */
+        vi_install_vblank_handler(screensaver_blank_vblank_cb, NULL);
+        vi_blank(true);
+        vi_wait_vblank();
+    } else {
+        /* Wait for vblank so pending display writes settle, then turn off only
+         * VI_CTRL (TYPE=0: no data, no sync) while preserving all timing and
+         * interrupt registers so VI resumes cleanly without a hardware crash. */
+        vi_wait_vblank();
+        disable_interrupts();
+        saved_vi_ctrl = *VI_CTRL;
+        saved_vi_intr = *VI_V_INTR;
+        if (saved_vi_intr == 0) {
+            saved_vi_intr = 2;
+        }
+        *VI_CTRL = 0;
+        *VI_V_CURRENT = 0;
+        enable_interrupts();
+    }
+
+    uint32_t poll_tick = TICKS_READ();
+    uint32_t poll_interval = TICKS_FROM_MS(UI_SCREENSAVER_SLEEP_POLL_MS);
+    bool woke_by_input = false;
+
+    while (1) {
+        usb_mgr_poll_state();
+        if (usb_mgr_is_display_active() || usb_mgr_reload_pending()) {
+            break;
+        }
+
+        if ((uint32_t)(TICKS_READ() - poll_tick) >= poll_interval) {
+            poll_tick = TICKS_READ();
+            if (mode == CONFIG_SS_BLACK) {
+                joypad_poll();
+                if (check_joypad_activity_normal()) {
+                    woke_by_input = true;
+                    break;
+                }
+            } else {
+                if (check_joypad_activity_joybus()) {
+                    woke_by_input = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (mode == CONFIG_SS_BLACK) {
+        vi_uninstall_vblank_handler(screensaver_blank_vblank_cb, NULL);
+        vi_blank(false);
+        vi_wait_vblank();
+    } else {
+        disable_interrupts();
+        *VI_V_CURRENT = 0;
+        *VI_V_INTR = saved_vi_intr;
+        *VI_CTRL = saved_vi_ctrl;
+        enable_interrupts();
+        vi_wait_vblank();
+        vi_wait_vblank();
+        joypad_poll();
+    }
+
+    syslog(LOG_INFO, "ui: screensaver exit (%s)", woke_by_input ? "input" : "usb");
+
+    repeat_active = false;
+    repeat_count = 0;
+    if (woke_by_input) {
+        ss_wake_suppress = true;
+    }
+
+    ui_screensaver_reset();
+    ui_dirty_all();
+}
+
 static void poll_ui_input(ui_input_t *in)
 {
     memset(in, 0, sizeof(*in));
 
     joypad_poll();
+
+    if (ss_wake_suppress) {
+        joypad_buttons_t held_now = joypad_get_buttons_held(JOYPAD_PORT_1);
+        joypad_buttons_t cur_now = joypad_get_buttons(JOYPAD_PORT_1);
+        if (held_now.raw == 0 && cur_now.raw == 0) {
+            ss_wake_suppress = false;
+        }
+        repeat_active = false;
+        repeat_count = 0;
+        return;
+    }
+
     in->pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
     in->held = joypad_get_buttons_held(JOYPAD_PORT_1);
 
@@ -792,6 +1048,9 @@ static bool service_usb_blocking(void)
 void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out)
 {
     bool reloaded = service_usb_blocking();
+    if (reloaded) {
+        ui_screensaver_reset();
+    }
     if (romfs_reloaded_out) {
         *romfs_reloaded_out = reloaded;
     }
@@ -801,7 +1060,9 @@ void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out)
     while (TICKS_DISTANCE(last_poll_tick, TICKS_READ()) < min_interval) {
         usb_mgr_poll_state();
         if (usb_mgr_is_display_active() || usb_mgr_reload_pending()) {
-            if (service_usb_blocking() && romfs_reloaded_out) {
+            bool usb_rel = service_usb_blocking();
+            ui_screensaver_reset();
+            if (usb_rel && romfs_reloaded_out) {
                 *romfs_reloaded_out = true;
             }
             break;
@@ -811,6 +1072,33 @@ void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out)
 
     if (input_out) {
         poll_ui_input(input_out);
+    } else {
+        joypad_poll();
+    }
+
+    uint16_t ss_min = config_get()->screensaver_min;
+    if (ss_min == 0) {
+        ui_screensaver_reset();
+        return;
+    }
+
+    if (check_joypad_activity_normal()) {
+        ui_screensaver_reset();
+        return;
+    }
+
+    screensaver_advance_idle(TICKS_READ());
+    if (ss_idle_ms >= (uint32_t)ss_min * 60000u) {
+        run_screensaver_sleep(config_get()->screensaver_mode);
+        if (input_out) {
+            memset(input_out, 0, sizeof(*input_out));
+        }
+        if (service_usb_blocking()) {
+            ui_screensaver_reset();
+            if (romfs_reloaded_out) {
+                *romfs_reloaded_out = true;
+            }
+        }
     }
 }
 

@@ -68,6 +68,7 @@ void ui_dirty_all(void);
 void ui_dirty_add(int vx, int vy, int vw, int vh);
 bool ui_dirty_is_view_pending(void);
 void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out);
+void ui_screensaver_reset(void);
 bool ui_render_begin(ui_frame_t *frame);
 bool ui_render_rect_dirty(const ui_frame_t *frame, int vx, int vy, int vw, int vh);
 void ui_render_end(ui_frame_t *frame);
