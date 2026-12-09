@@ -1,0 +1,36 @@
+# Идеи для дальнейшего развития N64cart
+
+## Уже реализовано
+
+- [x] **Полная база типов сохранений N64** (`8df2fca`, `rom/src/core/rom_db.c`)
+  - 402 коммерческие игры с 3-символьным ключом (бинарный поиск, ~1.6 КБ), включая правила по региону/ревизии (*Kirby 64*, *Castlevania 1/2*, *International Track & Field*, *Dark Rift*, *Wetrix*, *Shin Nihon Pro Wrestling 2 / Tony Hawk 3*, *Dezaemon 3D* 768K SRAM, *Doubutsu no Mori* FlashRAM 1Mbit).
+- [x] **Проверка формата ROM (`.z64` / `.v64` / `.n64`) перед запуском** (`8df2fca`, `rom/src/core/rom_loader.c`)
+  - Отклоняет byte-swapped `.v64` (`37 80 ...`) и little-endian `.n64` (`40 12 37 80`) с понятным сообщением об ошибке до записи `ROM_LOOKUP`; в `File Info` показываются формат, Game ID, ревизия и Save Type.
+- [x] **Менеджер Controller Pak (`.mpk`)** (`8df2fca`, `rom/src/screens/screen_cpak.c`)
+  - Поддержка портов P1–P4 с автоопределением, просмотр заметок, бэкап в `/saves/*.mpk`, восстановление с побайтной верификацией, `fsck` и форматирование с учётом `Protect Files`.
+- [x] **Улучшения UI и защиты настроек** (`8df2fca`)
+  - Попиксельный клиппинг шрифта в 320×240 и 640×480 (удалён устаревший `rom/libdragon-draw-character-clipping.patch`), бегущая строка (marquee) в модальных диалогах, скрытие `/n64cart.cfg` в браузере консоли при установленном `Settings PIN`.
+- [x] **Индивидуальные настройки ROM (`ROM Options...`) — Save Type и TV Mode** (`cc6c6ac`, `rom/src/screens/screen_rom_opts.c`, `rom/src/core/config.c`, `rom/src/core/rom_loader.c`)
+  - Переопределение Save Type (`Auto` / `None` / `SRAM` / `FlashRAM` / `EEPROM`) и TV Mode (`Auto` / `NTSC` / `PAL` / `M-PAL`, `osTvType`) на конкретный ROM из контекстного меню `Start`, хранение `rom_opt=` в `/n64cart.cfg` (до 32 записей, автообновление при переименовании/удалении), отображение в `File Info` и быстрый запуск `Run ROM Now`.
+- [x] **Автопереключение региона CIC (NTSC / PAL)** (`f3e4f89`, `fw/n64_cic.c`, `fw/n64_pi.c`, `fw/flashrom.c`, `fw/main.c`)
+  - Одна сборка прошивки для NTSC и PAL консолей: детекция отказа аутентификации CIC (таймаут 800 мс после импульсов `DCLK` без активности PI / `CompareMode` или команда `die`), сохранение нового региона в резервный 4 КБ сектор перед ROMFS (без затрагивания ROMFS), индикация на LED до перевключения питания, отображение активного региона и `CAP_CIC_AUTO` в `HW_CAPS` / `System Info`, ускоренный холодный старт через QSPI `romfs_start()` (~5 мс).
+- [x] **Нативная поддержка N64cart в `libdragon` (`n64cart_support`)** (`1981fcb1d`)
+  - Драйвер `n64cart.h` / `n64cart.c` (`HW_CAPS`, плата, версия/хэш прошивки, UART, LED/RGB LED, PI-RTC), интеграция в `libcart` (`CART_N64CART`), `debug_init_uartlog()` с автофоллбэком из `debug_init_usblog()`, `RTC_SOURCE_N64CART`, монтируемая ФС `romfs:/` (`n64cart_romfs.c`) и тестовый ROM `examples/n64carttest`.
+- [x] **GDB server stub (RSP) поверх аппаратного UART картриджа в `libdragon` (`n64cart_support`)** (`33c0bafd0`, `src/n64cart_gdb.c`, `src/inthandler.S`, `src/timer.c`, `src/debug.c`, `examples/gdbtest`)
+  - Подключение из `mips64-elf-gdb` (`target remote` на 115200 8N1) с `QStartNoAckMode+` и `vCont`: до 32 программных брейкпоинтов (`Z0` с I/D-cache flush), аппаратный watchpoint VR4300 (`Z2`/`Z3`/`Z4` с локальной фильтрацией соседних переменных в 8-байтном слоте `WatchLo`), атомарный single-step (`s`/`n`) с декодированием переходов MIPS, асинхронный `Ctrl+C` и позднее подключение, чтение/запись всех 90 регистров и памяти (`m`/`M`/`X`), перенаправление `debugf()`/`stderr` в `$O`-консоль GDB, команды `monitor info` / `monitor led RRGGBB` и пример `examples/gdbtest`.
+
+## В планах — программные улучшения
+
+- [ ] **Поддержка чит-кодов (GameShark)**
+  - Базовый движок патчера уже присутствует в `simulate_boot()` (`rom/src/ext/shell_utils.c`), но без UI и загрузки списков кодов.
+
+## В планах — прошивка и devcart-функции
+
+- [ ] **Опциональные улучшения UART в `fw/` для GDB**
+  - Бит тихого режима UART + аппаратное прерывание `N64_INT` (`CART_INT`) по приходу байта в RX FIFO (сейчас `Ctrl+C` и позднее подключение работают программно через 2-мс CP0-таймер без изменений прошивки).
+
+## Аппаратные особенности (рамки текущей ревизии)
+
+- Сохранение игровых данных на флеш происходит при нажатии кнопки Reset (без батарейки/суперконденсатора при резком отключении питания текущий сейв в RAM RP2040 не сохраняется).
+- Joybus RTC не имеет резервной батарейки и сбрасывается при полном отключении питания (но сохраняется при тёплом/watchdog перезапуске).
+- Хранилище ограничено объёмом встроенной SPI Flash (16–128 МБ вместо SD-карты) ради минимальной себестоимости и простоты схемы.
