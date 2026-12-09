@@ -1,22 +1,22 @@
 #include "n64_si.h"
 
-#include <stdio.h>
 #include <string.h>
 
+#include "cart_sys.h"
 #include "hardware/gpio.h"
 #include "hardware/watchdog.h"
 #include "main.h"
 #include "n64.h"
 #include "n64_pi.h"
 #include "n64_rtc.h"
-#include "pico/stdlib.h"
 
 static int si_pulse_counter;
 static int si_out_pulses;
 static unsigned char si_data_bits[360];
 static unsigned char si_data_byte[16];
 
-static void cic_dclk_callback(void)
+#ifndef N64CART_RP2040_PICO
+void isr_io_bank0(void)
 {
 #if PICO_SDK_VERSION_MAJOR == 2
     io_bank0_irq_ctrl_hw_t *irq_ctrl_base = get_core_num()? &io_bank0_hw->proc1_irq_ctrl : &io_bank0_hw->proc0_irq_ctrl;
@@ -137,6 +137,7 @@ cmd_error:
 #endif
     }
 }
+#endif
 
 void si_main(void)
 {
@@ -145,8 +146,6 @@ void si_main(void)
     si_out_pulses = 0;
 
     gpio_set_irq_enabled(N64_SI_CLK, GPIO_IRQ_EDGE_RISE, true);
-
-    irq_set_exclusive_handler(IO_IRQ_BANK0, cic_dclk_callback);
-    irq_set_enabled(IO_IRQ_BANK0, true);
+    cart_irq_enable(IO_IRQ_BANK0);
 #endif
 }

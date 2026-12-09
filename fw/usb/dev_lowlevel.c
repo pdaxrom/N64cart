@@ -7,24 +7,22 @@
 #include "dev_lowlevel.h"
 
 #include <stdbool.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "../../utils/utils2.h"
+#include "../cart_sys.h"
 #include "../main.h"
 #include "../n64.h"
 #include "../n64_rtc.h"
 #include "../romfs/romfs.h"
 #include "flashrom.h"
 #include "hardware/flash.h"
-#include "hardware/irq.h"
+#include "hardware/gpio.h"
 #include "hardware/regs/usb.h"
 #include "hardware/resets.h"
 #include "hardware/structs/usb.h"
-#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/bootrom.h"
-#include "pico/stdlib.h"
 #include "usb_common.h"
 
 //#define USB_DEBUG
@@ -157,7 +155,7 @@ static inline uint32_t usb_buffer_offset(volatile uint8_t *buf)
 void usb_setup_endpoint(const struct usb_endpoint_configuration *ep)
 {
 #ifdef USB_DEBUG
-    printf("Set up endpoint 0x%x with buffer address 0x%p\n", ep->descriptor->bEndpointAddress, ep->data_buffer);
+    cart_printf("Set up endpoint 0x%x with buffer address 0x%p\n", ep->descriptor->bEndpointAddress, ep->data_buffer);
 #endif
 
     // EP0 doesn't have one so return if that is the case
@@ -192,7 +190,7 @@ void usb_setup_endpoints()
 void usb_device_init()
 {
     // Disable USB interrupt at processor
-    irq_set_enabled(USBCTRL_IRQ, false);
+    cart_irq_disable(USBCTRL_IRQ);
 
     // Reset usb controller
     reset_block(RESETS_RESET_USBCTRL_BITS);
@@ -202,7 +200,7 @@ void usb_device_init()
     memset(usb_dpram, 0, sizeof(*usb_dpram));   // <1>
 
     // Enable USB interrupt at processor
-    irq_set_enabled(USBCTRL_IRQ, true);
+    cart_irq_enable(USBCTRL_IRQ);
 
     // Mux the controller to the onboard usb phy
     usb_hw->muxing = USB_USB_MUXING_TO_PHY_BITS | USB_USB_MUXING_SOFTCON_BITS;
@@ -235,7 +233,7 @@ void usb_device_init()
 void usb_device_finish(void)
 {
     // Disable USB interrupt at processor
-    irq_set_enabled(USBCTRL_IRQ, false);
+    cart_irq_disable(USBCTRL_IRQ);
 
     // Reset usb controller
     reset_block(RESETS_RESET_USBCTRL_BITS);
@@ -269,7 +267,7 @@ void usb_start_transfer(struct usb_endpoint_configuration *ep, uint8_t *buf, uin
     assert(len <= 64);
 
 #ifdef USB_DEBUG
-    printf("Start transfer of len %d on ep addr 0x%x\n", len, ep->descriptor->bEndpointAddress);
+    cart_printf("Start transfer of len %d on ep addr 0x%x\n", len, ep->descriptor->bEndpointAddress);
 #endif
 
     // Prepare buffer control register value
@@ -310,7 +308,7 @@ void usb_handle_device_descriptor(volatile struct usb_setup_packet *pkt)
 void usb_handle_config_descriptor(volatile struct usb_setup_packet *pkt)
 {
 #ifdef USB_DEBUG
-    printf("config %02X %02X wIndex=%04X wValue=%04X wLength=%04X\n", pkt->bRequest, pkt->bmRequestType, pkt->wIndex,
+    cart_printf("config %02X %02X wIndex=%04X wValue=%04X wLength=%04X\n", pkt->bRequest, pkt->bmRequestType, pkt->wIndex,
            pkt->wValue, pkt->wLength);
 #endif
 
@@ -368,7 +366,7 @@ void usb_handle_string_descriptor(volatile struct usb_setup_packet *pkt)
     uint8_t len = 0;
 
 #ifdef USB_DEBUG
-    printf("string %02X %02X wIndex=%04X wValue=%04X wLength=%04X\n", pkt->bRequest, pkt->bmRequestType, pkt->wIndex,
+    cart_printf("string %02X %02X wIndex=%04X wValue=%04X wLength=%04X\n", pkt->bRequest, pkt->bmRequestType, pkt->wIndex,
            pkt->wValue, pkt->wLength);
 #endif
 
@@ -397,7 +395,7 @@ void usb_handle_ms_compat_id_features_descriptor(volatile struct usb_setup_packe
     if (pkt->bRequest == dev_config.ms_os_desc_string[MS_OS_DESC_VENDOR_CODE_OFFSET] && pkt->wIndex == 0x04) {
         len = dev_config.ms_winusb_feature_descriptor[0];
 #ifdef USB_DEBUG
-        printf("ms compat id featires descriptor %d!!!\n", len);
+        cart_printf("ms compat id featires descriptor %d!!!\n", len);
 #endif
         memcpy(&ep0_buf[0], dev_config.ms_winusb_feature_descriptor, len);
     }
@@ -425,7 +423,7 @@ void usb_set_device_address(volatile struct usb_setup_packet *pkt)
     // address 0
     dev_addr = (pkt->wValue & 0xff);
 #ifdef USB_DEBUG
-    printf("Set address %d\r\n", dev_addr);
+    cart_printf("Set address %d\r\n", dev_addr);
 #endif
     // Will set address in the callback phase
     should_set_address = true;
@@ -442,14 +440,14 @@ void usb_set_device_configuration(volatile struct usb_setup_packet *pkt)
 {
     // Only one configuration so just acknowledge the request
 #ifdef USB_DEBUG
-    printf("Device Enumerated\r\n");
+    cart_printf("Device Enumerated\r\n");
 #endif
     usb_acknowledge_out_request();
     configured = true;
 
 // Get ready to rx from host
 #ifdef DEBUG_INFO
-    printf("USB Device configured\n");
+    cart_printf("USB Device configured\n");
 #endif
     usb_reset_endpoints_state();
     usb_start_transfer(usb_get_endpoint_configuration(EP1_OUT_ADDR), NULL, 64);
@@ -467,8 +465,8 @@ void usb_handle_setup_packet(void)
 
 #ifdef USB_DEBUG
     uint8_t *tp = (uint8_t *) pkt;
-    printf("pkt: %02X %02X %02X %02X %02X %02X %02X %02X\n", tp[0], tp[1], tp[2], tp[3], tp[4], tp[5], tp[6], tp[7]);
-    printf("req_direction %d, req %d\n", req_direction, req);
+    cart_printf("pkt: %02X %02X %02X %02X %02X %02X %02X %02X\n", tp[0], tp[1], tp[2], tp[3], tp[4], tp[5], tp[6], tp[7]);
+    cart_printf("req_direction %d, req %d\n", req_direction, req);
 #endif
 
     // Reset PID to 1 for EP0 IN
@@ -482,7 +480,7 @@ void usb_handle_setup_packet(void)
         } else {
             usb_acknowledge_out_request();
 #ifdef USB_DEBUG
-            printf("Other OUT request (0x%x)\r\n", pkt->bRequest);
+            cart_printf("Other OUT request (0x%x)\r\n", pkt->bRequest);
 #endif
         }
     } else if (req_direction == USB_DIR_IN) {
@@ -493,32 +491,32 @@ void usb_handle_setup_packet(void)
             case USB_DT_DEVICE:
                 usb_handle_device_descriptor(pkt);
 #ifdef USB_DEBUG
-                printf("GET DEVICE DESCRIPTOR (len = %d)\r\n", pkt->wLength);
+                cart_printf("GET DEVICE DESCRIPTOR (len = %d)\r\n", pkt->wLength);
 #endif
                 break;
 
             case USB_DT_CONFIG:
                 usb_handle_config_descriptor(pkt);
 #ifdef USB_DEBUG
-                printf("GET CONFIG DESCRIPTOR (len = %d)\r\n", pkt->wLength);
+                cart_printf("GET CONFIG DESCRIPTOR (len = %d)\r\n", pkt->wLength);
 #endif
                 break;
 
             case USB_DT_STRING:
                 usb_handle_string_descriptor(pkt);
 #ifdef USB_DEBUG
-                printf("GET STRING DESCRIPTOR (len = %d)\r\n", pkt->wLength);
+                cart_printf("GET STRING DESCRIPTOR (len = %d)\r\n", pkt->wLength);
 #endif
                 break;
 
 #ifdef USB_DEBUG
             default:
-                printf("Unhandled GET_DESCRIPTOR type 0x%x\r\n", descriptor_type);
+                cart_printf("Unhandled GET_DESCRIPTOR type 0x%x\r\n", descriptor_type);
 #endif
             }
         } else {
 #ifdef USB_DEBUG
-            printf("Other IN request (0x%x)\r\n", pkt->bRequest);
+            cart_printf("Other IN request (0x%x)\r\n", pkt->bRequest);
 #endif
         }
     } else if (req_direction == 0xc0) {
@@ -552,7 +550,7 @@ static void usb_handle_buff_done(uint ep_num, bool in)
 {
     uint8_t ep_addr = ep_num | (in ? USB_DIR_IN : 0);
 #ifdef USB_DEBUG
-    printf("EP %d (in = %d) done\n", ep_num, in);
+    cart_printf("EP %d (in = %d) done\n", ep_num, in);
 #endif
     for (uint i = 0; i < USB_NUM_ENDPOINTS; i++) {
         struct usb_endpoint_configuration *ep = &dev_config.endpoints[i];
@@ -613,7 +611,7 @@ void isr_usbctrl(void)
     uint32_t handled = 0;
 
 #ifdef USB_DEBUG
-    printf("usb irq status %08lx\n", status);
+    cart_printf("usb irq status %08lx\n", status);
 #endif
 
     // Setup packet received
@@ -632,7 +630,7 @@ void isr_usbctrl(void)
     // Bus is reset
     if (status & USB_INTS_BUS_RESET_BITS) {
 #ifdef USB_DEBUG
-        printf("BUS RESET\n");
+        cart_printf("BUS RESET\n");
 #endif
         handled |= USB_INTS_BUS_RESET_BITS;
         usb_hw_clear->sie_status = USB_SIE_STATUS_BUS_RESET_BITS;
@@ -640,7 +638,7 @@ void isr_usbctrl(void)
     }
 
     if (status ^ handled) {
-        panic("Unhandled IRQ 0x%x\n", (uint) (status ^ handled));
+        cart_panic("Unhandled IRQ 0x%x\n", (uint) (status ^ handled));
     }
 }
 
@@ -701,18 +699,18 @@ static void usb_reset_endpoints_state(void)
 void ep1_out_handler(uint8_t *buf, uint16_t len)
 {
     struct usb_endpoint_configuration *ep_out = usb_get_endpoint_configuration(EP2_IN_ADDR);
-    //    printf("RX %d bytes from host\n", len);
+    //    cart_printf("RX %d bytes from host\n", len);
     ackn.type = ACK_ERROR;
 
     struct req_header *req = (struct req_header *)buf;
     if (current_req != CART_WRITE_SEC) {
         if (len != sizeof(struct req_header)) {
-            printf("Wrong header size %d, must be %d\n", len, sizeof(struct req_header));
+            cart_printf("Wrong header size %d, must be %d\n", len, sizeof(struct req_header));
             usb_start_transfer(usb_get_endpoint_configuration(EP1_OUT_ADDR), NULL, 64);
             return;
         }
     }
-    // printf("flash_stage = %d, req->type = %04X\n", flash_stage, req->type);
+    // cart_printf("flash_stage = %d, req->type = %04X\n", flash_stage, req->type);
 
     if (flash_stage == 0) {
         current_req = req->type;
@@ -753,14 +751,14 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
             usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
 
             if (req->type == BOOTLOADER_MODE) {
-                printf("reset to bootloader ...\n");
+                cart_printf("reset to bootloader ...\n");
 #ifdef PICO_DEFAULT_LED_PIN
                 reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
 #else
                 reset_usb_boot(0, 0);
 #endif
             } else if (req->type == CART_REBOOT) {
-                printf("reboot ...\n");
+                cart_printf("reboot ...\n");
                 n64_rtc_prepare_reboot();
                 watchdog_reboot(0, 0, 100);
             }
@@ -801,7 +799,7 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
     } else if (flash_stage == 1) {
         if (current_req == CART_WRITE_SEC) {
             if (len != 64) {
-                printf("write transfer size error\n");
+                cart_printf("write transfer size error\n");
             } else {
                 memmove(&sector_buffer[sector_buffer_pos], buf, 64);
                 sector_buffer_pos += 64;
@@ -829,7 +827,7 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
 
 void ep2_in_handler(uint8_t *buf, uint16_t len)
 {
-    //    printf("Sent %d bytes to host\n", len);
+    //    cart_printf("Sent %d bytes to host\n", len);
     // Get ready to rx again from host
     usb_start_transfer(usb_get_endpoint_configuration(EP1_OUT_ADDR), NULL, 64);
 }
@@ -837,7 +835,7 @@ void ep2_in_handler(uint8_t *buf, uint16_t len)
 void usbd_start(void)
 {
 #ifdef DEBUG_INFO
-    printf("USB Device Low-Level hardware example\n");
+    cart_printf("USB Device Low-Level hardware example\n");
 #endif
     usb_device_init();
 

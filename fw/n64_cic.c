@@ -28,19 +28,17 @@ Data Line, Bidir (DIO):  CIC Pin 15
 
 #include "n64_cic.h"
 
-#include <stdio.h>
 #include <string.h>
 
+#include "cart_sys.h"
 #include "flashrom.h"
 #include "hardware/gpio.h"
-#include "hardware/timer.h"
 #include "hardware/watchdog.h"
 #include "main.h"
 #include "n64.h"
 #include "n64_pi.h"
 #include "n64_rtc.h"
 #include "pico/multicore.h"
-#include "pico/stdlib.h"
 #include "romfs/romfs.h"
 #if defined(PICO_DEFAULT_LED_PIN) && (PICO_LED_WS2812 == 1)
 #include "rgb_led.h"
@@ -112,19 +110,19 @@ void cic_init(void)
         if (nv.magic == CIC_NV_MAGIC && nv.region <= 1u && nv.region_inv == ~nv.region) {
             cic_region_pal = (uint8_t)nv.region;
 #ifdef DEBUG_INFO
-            printf("CIC region: %s (saved @ 0x%06lX)\n",
-                   cic_region_pal ? "PAL" : "NTSC", (unsigned long)cic_nv_offset);
+            cart_printf("CIC region: %s (saved @ 0x%06lX)\n",
+                        cic_region_pal ? "PAL" : "NTSC", (unsigned long)cic_nv_offset);
 #endif
             return;
         }
     }
 #ifdef DEBUG_INFO
-    printf("CIC region: %s (default, auto-switch %s)\n",
-           cic_region_pal ? "PAL" : "NTSC", cic_nv_available ? "NV" : "RAM");
+    cart_printf("CIC region: %s (default, auto-switch %s)\n",
+                cic_region_pal ? "PAL" : "NTSC", cic_nv_available ? "NV" : "RAM");
 #endif
 #else
 #ifdef DEBUG_INFO
-    printf("CIC region: %s (fixed)\n", cic_region_pal ? "PAL" : "NTSC");
+    cart_printf("CIC region: %s (fixed)\n", cic_region_pal ? "PAL" : "NTSC");
 #endif
 #endif
 }
@@ -253,7 +251,7 @@ static bool check_running(void)
 #ifndef N64CART_RP2040_PICO
     if (gpio_get(N64_NMI) == 0) {
 #ifdef DEBUG_INFO
-        printf("N64 NMI\n");
+        cart_printf("N64 NMI\n");
 #endif
         n64_uart_ctrl_reset();
         restore_rom_lookup();
@@ -263,7 +261,7 @@ static bool check_running(void)
     if (gpio_get(N64_COLD_RESET) == 0) {
         n64_uart_ctrl_reset();
 #ifdef DEBUG_INFO
-        printf("Reset the CIC\n");
+        cart_printf("Reset the CIC\n");
 #endif
         return false;
     }
@@ -273,7 +271,7 @@ static bool check_running(void)
         if (n64_pi_rom_seen()) {
             cic_authenticated = true;
         } else if (cic_dclk_edges >= 2u &&
-                   (time_us_64() - cic_last_dclk_us) >= CIC_MISMATCH_TIMEOUT_US) {
+                   (cart_time_us_64() - cic_last_dclk_us) >= CIC_MISMATCH_TIMEOUT_US) {
             cic_region_mismatch = true;
             return false;
         }
@@ -299,7 +297,7 @@ static unsigned char ReadBits(int n)
             return cic_in_bits;
         }
         cic_dclk_edges++;
-        cic_last_dclk_us = time_us_64();
+        cic_last_dclk_us = cart_time_us_64();
     }
     return cic_in_bits;
 }
@@ -325,7 +323,7 @@ static void WriteBits(unsigned char b, int n)
             return;
         }
         cic_dclk_edges++;
-        cic_last_dclk_us = time_us_64();
+        cic_last_dclk_us = cart_time_us_64();
     }
 }
 
@@ -376,12 +374,12 @@ static void WriteSeed(void)
 #ifdef DEBUG
 
     unsigned char index = 0x0a;
-    printf("Seed: ");
+    cart_printf("Seed: ");
     do {
-        printf("%X ", (_CicMem[index]));
+        cart_printf("%X ", (_CicMem[index]));
         index++;
     } while ((index & 0x0f) != 0);
-    printf("\n");
+    cart_printf("\n");
 
 #endif
 
@@ -418,12 +416,12 @@ static void WriteChecksum(void)
 #ifdef DEBUG
 
     unsigned char index = 0;
-    printf("Checksum: ");
+    cart_printf("Checksum: ");
     do {
-        printf("%X ", (_CicMem[index]));
+        cart_printf("%X ", (_CicMem[index]));
         index++;
     } while ((index & 0x0f) != 0);
-    printf("\n");
+    cart_printf("\n");
 
 #endif
 
@@ -639,11 +637,11 @@ static void cic_run(void)
     memset(_6105Mem, 0, sizeof(_6105Mem));
 
 #ifdef DEBUG_INFO
-    printf("CIC Emulator core running!\r\n");
+    cart_printf("CIC Emulator core running!\n");
 
 #ifndef N64CART_RP2040_PICO
     if (gpio_get(N64_NMI) == 0) {
-        printf("N64 NMI low\n");
+        cart_printf("N64 NMI low\n");
     }
 #endif
 #endif
@@ -653,7 +651,7 @@ static void cic_run(void)
         tight_loop_contents();
     }
 #ifdef DEBUG_INFO
-    printf("N64 COLD RESET\n");
+    cart_printf("N64 COLD RESET\n");
 #endif
 
     cic_dclk_edges = 0;
@@ -750,13 +748,13 @@ cic_exit:
 #if CONFIG_CIC_AUTO_REGION
     if (cic_region_mismatch) {
         uint8_t next_region = isPal ? REGION_NTSC : REGION_PAL;
-        printf("CIC region mismatch (%s), switching to %s (power-cycle console)\n",
-               isPal ? "PAL" : "NTSC", next_region ? "PAL" : "NTSC");
+        cart_printf("CIC region mismatch (%s), switching to %s (power-cycle console)\n",
+                    isPal ? "PAL" : "NTSC", next_region ? "PAL" : "NTSC");
         cic_region_pal = next_region;
         cic_save_region(next_region);
 
         bool led_on = true;
-        uint64_t blink_us = time_us_64();
+        uint64_t blink_us = cart_time_us_64();
         cic_set_mismatch_led(led_on);
 
         while (gpio_get(N64_COLD_RESET) != 0) {
@@ -764,7 +762,7 @@ cic_exit:
                 cic_set_mismatch_led(false);
                 return;
             }
-            uint64_t now = time_us_64();
+            uint64_t now = cart_time_us_64();
             if (now - blink_us >= 250000ull) {
                 blink_us = now;
                 led_on = !led_on;
@@ -776,12 +774,12 @@ cic_exit:
 #endif
 
 #ifdef DEBUG_INFO
-    printf("CIC Emulator core finished!\r\n");
+    cart_printf("CIC Emulator core finished!\n");
 #endif
 
     //    restore_rom_lookup();
     //    n64_pi_restart();
-    printf("reboot ...\n");
+    cart_puts("reboot ...\n");
     n64_rtc_prepare_reboot();
     watchdog_reboot(0, 0, 100);
 }

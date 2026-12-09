@@ -1,5 +1,5 @@
-#include <stdio.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "flashrom.h"
 #include "pico/bootrom.h"

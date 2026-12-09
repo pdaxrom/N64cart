@@ -51,7 +51,6 @@ bool romfs_flash_sector_writable(uint32_t offset);
 
 void n64_pi_restart(void);
 
-void n64_int_init(void);
 uint32_t n64_int_lock(void);
 void n64_int_unlock(uint32_t save);
 void n64_int_update_locked(void);

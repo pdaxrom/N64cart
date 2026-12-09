@@ -4,22 +4,21 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
-#include <stdio.h>
 #include <string.h>
 
+#include "cart_sys.h"
 #include "flashrom.h"
-#include "hardware/irq.h"
+#include "hardware/gpio.h"
+#include "hardware/pio.h"
 #include "hardware/resets.h"
 #include "hardware/structs/ssi.h"
-#include "hardware/sync.h"
+#include "hardware/uart.h"
 #include "main.h"
 #include "n64.h"
 #include "n64_cic.h"
 #include "n64_pi.pio.h"
 #include "n64_rtc.h"
 #include "pico/multicore.h"
-#include "pico/stdio.h"
-#include "pico/stdlib.h"
 #include "romfs/romfs.h"
 #if defined(PICO_DEFAULT_LED_PIN) && (PICO_LED_WS2812 == 1)
 #include "rgb_led.h"
@@ -120,23 +119,14 @@ volatile uint16_t usb64_ctrl_reg = 0x0000;
 //
 volatile uint16_t uart64_ctrl_reg = 0x0000;
 
-static spin_lock_t *n64_int_spinlock = NULL;
-
-void n64_int_init(void)
-{
-    if (!n64_int_spinlock) {
-        n64_int_spinlock = spin_lock_init(spin_lock_claim_unused(true));
-    }
-}
-
 uint32_t n64_int_lock(void)
 {
-    return spin_lock_blocking(n64_int_spinlock);
+    return cart_spin_lock(CART_SPINLOCK_N64_INT);
 }
 
 void n64_int_unlock(uint32_t save)
 {
-    spin_unlock(n64_int_spinlock, save);
+    cart_spin_unlock(CART_SPINLOCK_N64_INT, save);
 }
 
 void n64_int_update_locked(void)
@@ -150,7 +140,7 @@ void n64_int_update_locked(void)
 }
 
 #if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
-static void isr_uart0(void)
+void isr_uart0(void)
 {
     uint32_t save = n64_int_lock();
     uart_get_hw(UART_ID)->imsc = 0;
@@ -169,9 +159,8 @@ void n64_uart_irq_init(void)
     /* Set RX FIFO watermark to 1/8 full (4 bytes); RTIM catches 1-3 byte bursts after 32 bit times */
     hw_clear_bits(&uart_get_hw(UART_ID)->ifls, UART_UARTIFLS_RXIFLSEL_BITS);
     uart_get_hw(UART_ID)->imsc = 0;
-    uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
-    irq_set_exclusive_handler(UART0_IRQ, isr_uart0);
-    irq_set_enabled(UART0_IRQ, true);
+    uart_get_hw(UART_ID)->icr = 0x7ffu;
+    cart_irq_enable(UART0_IRQ);
 #endif
 }
 
@@ -705,7 +694,7 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
 
 #ifdef DEBUG_PI
             set_rgb_led(0xff0000);
-            printf("%08X\n", last_addr);
+            cart_printf("%08X\n", last_addr);
 #endif
             if (addr == 0) {
                 pio->txf[0] = 0xbeef;

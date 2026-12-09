@@ -1,9 +1,8 @@
-#include <stdio.h>
-#include "pico/stdlib.h"
-#include "hardware/dma.h"
-#include "hardware/pwm.h"
+#include "cart_sys.h"
 #include "hardware/clocks.h"
-#include "hardware/structs/systick.h"
+#include "hardware/dma.h"
+#include "hardware/gpio.h"
+#include "hardware/pwm.h"
 #include "n64.h"
 #include "rgb_led.h"
 
@@ -12,7 +11,6 @@
 static uint32_t T0;
 static uint32_t T1;
 static uint32_t pwm_buffer[8 * 3 + 1];
-static int pwm_dma_chan = -1;
 
 static void rgb2pwm(uint32_t rgb)
 {
@@ -31,8 +29,8 @@ static void rgb2pwm(uint32_t rgb)
 void set_rgb_led(uint32_t rgb)
 {
     rgb2pwm(rgb);
-    dma_channel_wait_for_finish_blocking(pwm_dma_chan);
-    dma_channel_set_read_addr(pwm_dma_chan, pwm_buffer, true);
+    dma_channel_wait_for_finish_blocking(CART_DMA_RGB_LED);
+    dma_channel_set_read_addr(CART_DMA_RGB_LED, pwm_buffer, true);
 }
 
 void init_rgb_led(void)
@@ -40,36 +38,32 @@ void init_rgb_led(void)
     gpio_set_function(PICO_DEFAULT_LED_PIN, GPIO_FUNC_PWM);
     int led_pwm_slice_num = pwm_gpio_to_slice_num(PICO_DEFAULT_LED_PIN);
 
-    float clk = clock_get_hz(clk_sys);
-    uint32_t pwm_wrap = 71;
+    uint32_t clk_khz = clock_get_hz(clk_sys) / 1000u;
+    const uint32_t pwm_wrap = 71u;
+    /* 8.4 fixed-point clkdiv = round((clk * 16) / (800000 * pwm_wrap)) */
+    const uint32_t target_khz = 800u * pwm_wrap;
+    uint32_t div16 = (clk_khz * 16u + (target_khz / 2u)) / target_khz;
 
     pwm_config config = pwm_get_default_config();
-    pwm_config_set_clkdiv(&config, clk / 800000.f / (float)pwm_wrap);
+    pwm_config_set_clkdiv_int_frac(&config, (uint8_t)(div16 >> 4), (uint8_t)(div16 & 0x0fu));
     pwm_config_set_wrap(&config, pwm_wrap);
     pwm_init(led_pwm_slice_num, &config, true);
 
-    T0 = pwm_wrap * 33 / 100;
+    T0 = pwm_wrap * 33u / 100u;
     T1 = pwm_wrap - T0;
 
     rgb2pwm(0x000000);
 
-    // Setup DMA channel to drive the PWM
-    pwm_dma_chan = dma_claim_unused_channel(true);
-
-    dma_channel_config pwm_dma_chan_config = dma_channel_get_default_config(pwm_dma_chan);
-    // Transfers 32-bits at a time, increment read address so we pick up a new fade value each
-    // time, don't increment writes address so we always transfer to the same PWM register.
+    dma_channel_config pwm_dma_chan_config = dma_channel_get_default_config(CART_DMA_RGB_LED);
     channel_config_set_transfer_data_size(&pwm_dma_chan_config, DMA_SIZE_32);
     channel_config_set_read_increment(&pwm_dma_chan_config, true);
     channel_config_set_write_increment(&pwm_dma_chan_config, false);
-    // Transfer when PWM slice that is connected to the LED asks for a new value
     channel_config_set_dreq(&pwm_dma_chan_config, DREQ_PWM_WRAP0 + led_pwm_slice_num);
 
-    // Setup the channel and set it going
     dma_channel_configure(
-        pwm_dma_chan,
+        CART_DMA_RGB_LED,
         &pwm_dma_chan_config,
-        &pwm_hw->slice[led_pwm_slice_num].cc, // Write to PWM counter compare
+        &pwm_hw->slice[led_pwm_slice_num].cc,
         pwm_buffer,
         3 * 8 + 1,
         true

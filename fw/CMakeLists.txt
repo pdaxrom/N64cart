@@ -91,10 +91,14 @@ add_compile_options(
     -DROMFS_NO_INTERNAL_BUFFERS
     -DCONFIG_REGION_PAL=${CONFIG_REGION_PAL}
     -DCONFIG_CIC_AUTO_REGION=${CIC_AUTO_REGION}
+    -DPICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
+    -DPICO_PRINTF_ALWAYS_INCLUDED=0
+    -DPICO_PANIC_FUNCTION=cart_panic
 )
 
 list(APPEND CSOURCES
     main.c
+    cart_sys.c
     n64_pi.c
     n64_cic.c
     n64_rtc.c
@@ -108,6 +112,7 @@ SET_SOURCE_FILES_PROPERTIES(${CSOURCES} PROPERTIES LANGUAGE C)
 
 list(APPEND SOURCES
     main.h
+    cart_sys.h
     n64_pi.h
     flashrom.h
     board/n64cart-v3.h
@@ -131,18 +136,24 @@ add_executable(
     ${SOURCES}
 )
 
-# pull in common dependencies
+# pull in only minimal bare-metal hardware dependencies (no pico_stdio / pico_printf / alarm_pool / dynamic irq)
 target_link_libraries(
     n64cart
+    pico_runtime
     pico_multicore
-    pico_stdlib
+    hardware_gpio
+    hardware_uart
     hardware_pio
     hardware_resets
-    hardware_irq
     hardware_flash
     hardware_clocks
+    hardware_pll
+    hardware_vreg
+    hardware_timer
+    hardware_watchdog
     hardware_dma
     hardware_pwm
+    hardware_sync
 )
 
 # Build pio
@@ -150,12 +161,6 @@ pico_generate_pio_header(n64cart ${CMAKE_CURRENT_LIST_DIR}/n64_pi.pio)
 
 target_include_directories(n64cart PUBLIC
         ${CMAKE_CURRENT_LIST_DIR})
-
-# disable usb output (interrupt heavy)
-pico_enable_stdio_usb(n64cart 0)
-
-# enable uart output
-pico_enable_stdio_uart(n64cart 1)
 
 # create map/bin/hex/uf2 file etc.
 pico_add_extra_outputs(n64cart)
