@@ -36,6 +36,10 @@ if(NOT CMAKE_ASM_COMPILER)
     SET_COMPILER_VAR(ASM-ATT_COMPILER as)
 endif()
 
+if(EXISTS "${TOOLCHAIN_PREFIX}/mips64-elf/include/newlib_overrides")
+    include_directories(BEFORE ${TOOLCHAIN_PREFIX}/mips64-elf/include/newlib_overrides)
+endif()
+
 include_directories(
 	${TOOLCHAIN_PREFIX}/mips64-elf/include
 	${TOOLCHAIN_PREFIX}/include
@@ -55,7 +59,11 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
 # set the flags for an N64's architecture
-set(MCPU_FLAGS "-march=vr4300 -mtune=vr4300 -MMD")
+set(MCPU_FLAGS "-march=vr4300 -mtune=vr4300 -mabi=o64 -MMD")
+set(LIBDRAGON_PREVIEW_FLAGS "-DLIBDRAGON_PREVIEW=2")
+if(EXISTS "${TOOLCHAIN_PREFIX}/mips64-elf/include/ktls.h")
+    set(LIBDRAGON_PREVIEW_FLAGS "${LIBDRAGON_PREVIEW_FLAGS} -include ktls.h")
+endif()
 
 #-MMD -Wno-error=unused-but-set-variable -Wno-error=unused-function -march=vr4300 -mtune=vr4300
 #-falign-functions=32 -ffunction-sections -fdata-sections
@@ -65,7 +73,7 @@ set(MCPU_FLAGS "-march=vr4300 -mtune=vr4300 -MMD")
 set(EXTRA_FLAGS_OPTIMIZATION "-falign-functions=32 -ffunction-sections -fdata-sections")
 set(EXTRA_FLAGS_WARNINGS "-Wall -Werror -Wno-error=deprecated-declarations -fdiagnostics-color=always -Wno-error=unused-variable -Wno-error=unused-but-set-variable -Wno-error=unused-function -Wno-error=unused-parameter -Wno-error=unused-but-set-parameter -Wno-error=unused-label -Wno-error=unused-local-typedefs -Wno-error=unused-const-variable")
 
-set(CMAKE_C_CXX_FLAGS "${MCPU_FLAGS} ${EXTRA_FLAGS_OPTIMIZATION} ${EXTRA_FLAGS_WARNINGS}")
+set(CMAKE_C_CXX_FLAGS "${MCPU_FLAGS} ${LIBDRAGON_PREVIEW_FLAGS} ${EXTRA_FLAGS_OPTIMIZATION} ${EXTRA_FLAGS_WARNINGS}")
 set(CMAKE_C_CXX_FLAGS_DEBUG   "-O0 -g3") # TODO: -ggdb3
 set(CMAKE_C_CXX_FLAGS_RELEASE "-O2 -g") 
 

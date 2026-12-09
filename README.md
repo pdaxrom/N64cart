@@ -217,7 +217,7 @@ Hold the cartridge's bootloader button while connecting it via USB, then copy `f
 
 ## Build ROM Manager
 
-Install an N64 toolchain with [libdragon](https://github.com/DragonMinded/libdragon) built from the `opengl` branch (optionally install `rsvg-convert` and ImageMagick `magick` to embed the USB splash icon; CMake builds require both).
+Install an N64 toolchain with [libdragon](https://github.com/DragonMinded/libdragon) built from the `preview` branch (optionally install `rsvg-convert` and ImageMagick `magick` to embed the USB splash icon; CMake builds require both).
 
 A single universal `n64cart-manager.z64` build automatically detects the cartridge board and hardware capabilities (`v2`, `v3`, `pico`, `pico-lite`, 24/32-bit flash addressing, UART, LED/RGB LED) at runtime via the firmware `HW_CAPS` register. No `REGION` option is needed either: video mode selection is automatic for NTSC, PAL, and PAL-M consoles.
 
