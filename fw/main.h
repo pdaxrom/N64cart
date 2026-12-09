@@ -14,6 +14,12 @@
 
 #define UART_ID     uart0
 
+#define UART_CTRL_RX_AVAIL        0x0001u
+#define UART_CTRL_TX_FREE         0x0002u
+#define UART_CTRL_QUIET           0x0100u
+#define UART_CTRL_IRQ_EN          0x0200u
+#define UART_CTRL_IRQ_PEND        0x8000u
+
 #define SRAM_256KBIT_SIZE         0x00008000
 #define SRAM_768KBIT_SIZE         0x00018000
 #define SRAM_1MBIT_SIZE           0x00020000
@@ -29,6 +35,7 @@ struct flash_chip {
 
 extern uint16_t sys64_ctrl_reg;
 extern volatile uint16_t usb64_ctrl_reg;
+extern volatile uint16_t uart64_ctrl_reg;
 
 extern uint8_t pi_sram[];
 extern uint16_t *pi_rom_lookup;
@@ -43,3 +50,10 @@ uint32_t get_romfs_start_offset(void);
 bool romfs_flash_sector_writable(uint32_t offset);
 
 void n64_pi_restart(void);
+
+void n64_int_init(void);
+uint32_t n64_int_lock(void);
+void n64_int_unlock(uint32_t save);
+void n64_int_update_locked(void);
+void n64_uart_irq_init(void);
+void n64_uart_ctrl_reset(void);

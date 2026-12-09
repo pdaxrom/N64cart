@@ -18,6 +18,9 @@
   - Драйвер `n64cart.h` / `n64cart.c` (`HW_CAPS`, плата, версия/хэш прошивки, UART, LED/RGB LED, PI-RTC), интеграция в `libcart` (`CART_N64CART`), `debug_init_uartlog()` с автофоллбэком из `debug_init_usblog()`, `RTC_SOURCE_N64CART`, монтируемая ФС `romfs:/` (`n64cart_romfs.c`) и тестовый ROM `examples/n64carttest`.
 - [x] **GDB server stub (RSP) поверх аппаратного UART картриджа в `libdragon` (`n64cart_support`)** (`33c0bafd0`, `src/n64cart_gdb.c`, `src/inthandler.S`, `src/timer.c`, `src/debug.c`, `examples/gdbtest`)
   - Подключение из `mips64-elf-gdb` (`target remote` на 115200 8N1) с `QStartNoAckMode+` и `vCont`: до 32 программных брейкпоинтов (`Z0` с I/D-cache flush), аппаратный watchpoint VR4300 (`Z2`/`Z3`/`Z4` с локальной фильтрацией соседних переменных в 8-байтном слоте `WatchLo`), атомарный single-step (`s`/`n`) с декодированием переходов MIPS, асинхронный `Ctrl+C` и позднее подключение, чтение/запись всех 90 регистров и памяти (`m`/`M`/`X`), перенаправление `debugf()`/`stderr` в `$O`-консоль GDB, команды `monitor info` / `monitor led RRGGBB` и пример `examples/gdbtest`.
+- [x] **Режим тишины UART (`UART_CTRL_QUIET`) и аппаратное прерывание RX → `N64_INT` (`CART_INT`) в `fw/` и `libdragon`**
+  - В `UART_CTRL` (`0x1FD01000`, `RW`) добавлены биты `0x0100` (отключение вывода `stdio` прошивки на UART), `0x0200` (прерывание PL011 `RXIM|RTIM` на Core 0 → `N64_INT` с аппаратным spinlock-арбитражем совместно с USB) и `0x8000` (флаг pending), флаги `CAP_UART_QUIET` (`0x00010000`) и `CAP_UART_IRQ` (`0x00020000`) в `HW_CAPS`.
+  - В `libdragon` (`n64cart_gdb.c`) стаб автоматически использует аппаратный `CART_INT` и `UART_CTRL_QUIET` с нулевым оверхедом опроса и автоматическим fallback на 2-мс CP0-таймер на старых прошивках и плате `pico`.
 
 ## В планах — программные улучшения
 
@@ -26,8 +29,8 @@
 
 ## В планах — прошивка и devcart-функции
 
-- [ ] **Опциональные улучшения UART в `fw/` для GDB**
-  - Бит тихого режима UART + аппаратное прерывание `N64_INT` (`CART_INT`) по приходу байта в RX FIFO (сейчас `Ctrl+C` и позднее подключение работают программно через 2-мс CP0-таймер без изменений прошивки).
+- [ ] **Буферизация TX UART в RAM RP2040 (опционально)**
+  - Кольцевой буфер 2–4 КБ в SRAM RP2040 с выгрузкой по `TXIM` на Core 0, чтобы `debugf()` и длинные ответы GDB (`g`-пакет) записывались с N64 на скорости PI-шины без ожидания 115200 бод.
 
 ## Аппаратные особенности (рамки текущей ревизии)
 

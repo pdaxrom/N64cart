@@ -80,7 +80,7 @@ The [romfs](fw/romfs) filesystem maps the sectors of stored files into a contigu
 
 Register|Address|Mode
 --------|-------|----
-UART_CTRL|0x1fd01000|R-
+UART_CTRL|0x1fd01000|RW
 UART_RXTX|0x1fd01004|RW
 LED_CTRL|0x1fd01008|-W
 SYS_CTRL|0x1fd0100c|RW
@@ -96,10 +96,13 @@ HW_CAPS|0x1fd01034|R-
 
 #### UART_CTRL bits
 
-Function|Bit mask|Mode
---------|--------|----
-UART_RX_AVAIL|0x01|R-
-UART_TX_FREE|0x02|R-
+Function|Bit mask|Mode|Note
+--------|--------|----|---
+UART_RX_AVAIL|0x0001|R-|RX FIFO not empty
+UART_TX_FREE|0x0002|R-|TX FIFO not full
+UART_QUIET|0x0100|RW|Suppress RP2040 firmware `stdio` prints on UART (for GDB RSP / raw protocols)
+UART_IRQ_ENABLE|0x0200|RW|Route UART RX FIFO arrival (PL011 `RXIM`\|`RTIM`) to `N64_INT` (`CART_INT`)
+UART_IRQ_PEND|0x8000|R-|UART RX interrupt pending on `N64_INT` (cleared by writing `UART_CTRL`)
 
 #### UART_RXTX bits
 
@@ -156,6 +159,8 @@ CAP_FLASH_ADDR32|`0x00001000`|32-bit flash addressing (>16 MB) supported
 CAP_SI_EEPROM_RTC|`0x00002000`|Joybus SI pins wired (EEPROM & RTC)
 CAP_SRAM_256K|`0x00004000`|`SYS_CTRL` `SRAM_256K` (`0x400`) mirroring supported
 CAP_CIC_AUTO|`0x00008000`|Automatic NTSC/PAL CIC region switching enabled
+CAP_UART_QUIET|`0x00010000`|`UART_CTRL` quiet mode (`0x0100`) supported
+CAP_UART_IRQ|`0x00020000`|`UART_CTRL` RX -> `N64_INT` hardware interrupt (`0x0200` / `0x8000`) supported
 
 ## PCB
 

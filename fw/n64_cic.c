@@ -255,12 +255,13 @@ static bool check_running(void)
 #ifdef DEBUG_INFO
         printf("N64 NMI\n");
 #endif
-        gpio_put(N64_INT, 1);
+        n64_uart_ctrl_reset();
         restore_rom_lookup();
     }
 #endif
 
     if (gpio_get(N64_COLD_RESET) == 0) {
+        n64_uart_ctrl_reset();
 #ifdef DEBUG_INFO
         printf("Reset the CIC\n");
 #endif

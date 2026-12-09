@@ -8,8 +8,10 @@
 #include <string.h>
 
 #include "flashrom.h"
+#include "hardware/irq.h"
 #include "hardware/resets.h"
 #include "hardware/structs/ssi.h"
+#include "hardware/sync.h"
 #include "main.h"
 #include "n64.h"
 #include "n64_cic.h"
@@ -67,6 +69,8 @@ static uint32_t sram_bank_masks[4] = {
 #define N64CART_CAP_SI_EEPROM_RTC  0x00002000u
 #define N64CART_CAP_SRAM_256K      0x00004000u
 #define N64CART_CAP_CIC_AUTO       0x00008000u
+#define N64CART_CAP_UART_QUIET     0x00010000u
+#define N64CART_CAP_UART_IRQ       0x00020000u
 
 static uint32_t get_hw_caps(void)
 {
@@ -81,7 +85,10 @@ static uint32_t get_hw_caps(void)
 #endif
 #endif
 #ifdef PICO_DEFAULT_UART
-    caps |= N64CART_CAP_UART;
+    caps |= N64CART_CAP_UART | N64CART_CAP_UART_QUIET;
+#ifndef N64CART_RP2040_PICO
+    caps |= N64CART_CAP_UART_IRQ;
+#endif
 #endif
 #if defined(PI_USBCTRL) && (PI_USBCTRL == 1)
     caps |= N64CART_CAP_USB;
@@ -102,6 +109,115 @@ static uint32_t get_hw_caps(void)
 // 0x8000 - interrupt flag
 //
 volatile uint16_t usb64_ctrl_reg = 0x0000;
+
+//
+// 0x0001 - RX data available (RO)
+// 0x0002 - TX FIFO not full (RO)
+// 0x00f0 - UART presence signature (RO)
+// 0x0100 - quiet mode: suppress firmware stdio output on UART (RW)
+// 0x0200 - enable RX FIFO -> N64_INT hardware interrupt (RW)
+// 0x8000 - UART RX interrupt pending (RO; cleared by writing UART_CTRL)
+//
+volatile uint16_t uart64_ctrl_reg = 0x0000;
+
+static spin_lock_t *n64_int_spinlock = NULL;
+
+void n64_int_init(void)
+{
+    if (!n64_int_spinlock) {
+        n64_int_spinlock = spin_lock_init(spin_lock_claim_unused(true));
+    }
+}
+
+uint32_t n64_int_lock(void)
+{
+    return spin_lock_blocking(n64_int_spinlock);
+}
+
+void n64_int_unlock(uint32_t save)
+{
+    spin_unlock(n64_int_spinlock, save);
+}
+
+void n64_int_update_locked(void)
+{
+#ifndef N64CART_RP2040_PICO
+    bool usb_active = ((usb64_ctrl_reg & 0x8010u) == 0x8010u);
+    bool uart_active = ((uart64_ctrl_reg & (UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND)) ==
+                        (UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND));
+    gpio_put(N64_INT, (usb_active || uart_active) ? 0 : 1);
+#endif
+}
+
+#if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
+static void isr_uart0(void)
+{
+    uint32_t save = n64_int_lock();
+    uart_get_hw(UART_ID)->imsc = 0;
+    uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+    if (uart64_ctrl_reg & UART_CTRL_IRQ_EN) {
+        uart64_ctrl_reg |= UART_CTRL_IRQ_PEND;
+        n64_int_update_locked();
+    }
+    n64_int_unlock(save);
+}
+#endif
+
+void n64_uart_irq_init(void)
+{
+#if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
+    /* Set RX FIFO watermark to 1/8 full (4 bytes); RTIM catches 1-3 byte bursts after 32 bit times */
+    hw_clear_bits(&uart_get_hw(UART_ID)->ifls, UART_UARTIFLS_RXIFLSEL_BITS);
+    uart_get_hw(UART_ID)->imsc = 0;
+    uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+    irq_set_exclusive_handler(UART0_IRQ, isr_uart0);
+    irq_set_enabled(UART0_IRQ, true);
+#endif
+}
+
+void n64_uart_ctrl_reset(void)
+{
+    uint32_t save = n64_int_lock();
+#if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
+    uart_get_hw(UART_ID)->imsc = 0;
+    uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+#endif
+    uart64_ctrl_reg = 0;
+    usb64_ctrl_reg &= ~0x8000u;
+    n64_int_update_locked();
+    n64_int_unlock(save);
+}
+
+static void n64_uart_ctrl_write(uint16_t ctrl_reg)
+{
+#ifdef PICO_DEFAULT_UART
+    uint32_t save = n64_int_lock();
+    uint16_t next = ctrl_reg & UART_CTRL_QUIET;
+#ifndef N64CART_RP2040_PICO
+    if (ctrl_reg & UART_CTRL_IRQ_EN) {
+        next |= UART_CTRL_IRQ_EN;
+        uart64_ctrl_reg = next;
+        /* Clear stale flags and arm PL011 RX/RT IRQ before checking RXFE (zero race window) */
+        uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+        uart_get_hw(UART_ID)->imsc = UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS;
+        if (!(uart_get_hw(UART_ID)->fr & UART_UARTFR_RXFE_BITS)) {
+            uart_get_hw(UART_ID)->imsc = 0;
+            uart64_ctrl_reg |= UART_CTRL_IRQ_PEND;
+        }
+    } else {
+        uart_get_hw(UART_ID)->imsc = 0;
+        uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+        uart64_ctrl_reg = next;
+    }
+    n64_int_update_locked();
+#else
+    uart64_ctrl_reg = next;
+#endif
+    n64_int_unlock(save);
+#else
+    (void)ctrl_reg;
+#endif
+}
 
 uint8_t pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2 + 2048 + 512] __attribute__((aligned(4)));
 uint16_t *pi_rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
@@ -220,10 +336,13 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
             addr = pio->rxf[0];
 
             if (addr == 0) {
-                pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x00 : 0x02) | ((uart_get_hw(
-                                  UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x00 : 0x01) | 0x00f0;
+                pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x0000u : UART_CTRL_TX_FREE) |
+                              ((uart_get_hw(UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x0000u : UART_CTRL_RX_AVAIL) |
+                              0x00f0u |
+                              (uart64_ctrl_reg & (UART_CTRL_QUIET | UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND));
             } else if (addr & 1) {
-                word = (addr >> 16) | word;
+                ctrl_reg = addr >> 16;
+                n64_uart_ctrl_write(ctrl_reg);
             } else {
                 break;
             }
@@ -447,8 +566,10 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
             if (addr == 0) {
                 pio->txf[0] = usb64_ctrl_reg;
 #if PI_USBCTRL
-                gpio_put(N64_INT, 1);
+                uint32_t save = n64_int_lock();
                 usb64_ctrl_reg &= ~0x8000;
+                n64_int_update_locked();
+                n64_int_unlock(save);
                 if (usb64_ctrl_reg & 0x10) {
                     *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
                 }
@@ -458,12 +579,13 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                 ctrl_reg = addr >> 16;
 
 #if PI_USBCTRL
+                uint32_t save = n64_int_lock();
                 if ((ctrl_reg & 0x0001) || !(ctrl_reg & 0x0010)) {
-                    gpio_put(N64_INT, 1);
                     ctrl_reg &= ~0x8000;
                 }
-
                 usb64_ctrl_reg = ctrl_reg;
+                n64_int_update_locked();
+                n64_int_unlock(save);
 
                 if (ctrl_reg & 0x0001) {
                     if (!(prev_ctrl & 0x0001)) {
@@ -477,7 +599,9 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
 
                 if (ctrl_reg & 0x0010) {
                     if (!(prev_ctrl & 0x0010)) {
-                        gpio_put(N64_INT, 1);
+                        save = n64_int_lock();
+                        n64_int_update_locked();
+                        n64_int_unlock(save);
                         // irq_set_mask_enabled(1 << USBCTRL_IRQ, true);
                         *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICPR_OFFSET)) = 1 << USBCTRL_IRQ;
                         *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;

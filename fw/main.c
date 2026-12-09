@@ -19,6 +19,8 @@
 #include "n64_pi.h"
 #include "pico/multicore.h"
 #include "pico/stdio.h"
+#include "pico/stdio/driver.h"
+#include "pico/stdio_uart.h"
 #include "pico/stdlib.h"
 #include "romfs/romfs.h"
 #include "romfs/romfs_flash.h"
@@ -147,6 +149,35 @@ void n64_pi_restart(void)
     multicore_launch_core1(n64_pi);
 }
 
+#ifdef PICO_DEFAULT_UART
+static void n64cart_stdio_out_chars(const char *buf, int len)
+{
+    if (uart64_ctrl_reg & UART_CTRL_QUIET) {
+        return;
+    }
+    if (stdio_uart.out_chars) {
+        stdio_uart.out_chars(buf, len);
+    }
+}
+
+static void n64cart_stdio_out_flush(void)
+{
+    if (uart64_ctrl_reg & UART_CTRL_QUIET) {
+        return;
+    }
+    if (stdio_uart.out_flush) {
+        stdio_uart.out_flush();
+    }
+}
+
+static stdio_driver_t n64cart_stdio_uart = {
+    .out_chars = n64cart_stdio_out_chars,
+    .out_flush = n64cart_stdio_out_flush,
+    .in_chars = NULL,
+    .crlf_enabled = PICO_STDIO_DEFAULT_CRLF,
+};
+#endif
+
 int main(void)
 {
     for (int i = 0; i <= 27; i++) {
@@ -175,9 +206,17 @@ int main(void)
     gpio_set_dir(N64_INT, GPIO_OUT);
 #endif
 
+    n64_int_init();
+
     setup_sysconfig();
 
     stdio_init_all();
+
+#ifdef PICO_DEFAULT_UART
+    stdio_set_driver_enabled(&stdio_uart, false);
+    stdio_set_driver_enabled(&n64cart_stdio_uart, true);
+    n64_uart_irq_init();
+#endif
 
 #if defined(PICO_DEFAULT_LED_PIN)
 #if PICO_LED_WS2812 == 1
