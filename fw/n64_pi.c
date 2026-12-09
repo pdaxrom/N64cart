@@ -32,6 +32,12 @@
 // 0x1000 - enable 16Kbit eeprom
 //
 uint16_t sys64_ctrl_reg = 0x11;
+static uint32_t sram_bank_masks[4] = {
+    (SRAM_1MBIT_SIZE >> 1) - 1,
+    (SRAM_256KBIT_SIZE >> 1) - 1,
+    (SRAM_256KBIT_SIZE >> 1) - 1,
+    (SRAM_256KBIT_SIZE >> 1) - 1,
+};
 
 #define N64CART_ID_MAGIC           0x4E363443u /* "N64C" */
 
@@ -333,6 +339,9 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                 }
 
                 sys64_ctrl_reg = ctrl_reg;
+                sram_bank_masks[0] = (ctrl_reg & 0x400)
+                    ? ((SRAM_256KBIT_SIZE >> 1) - 1)
+                    : ((SRAM_1MBIT_SIZE >> 1) - 1);
             } else {
                 break;
             }
@@ -716,60 +725,55 @@ void n64_pi(void)
 
 #if PI_SRAM
         if (__builtin_expect((last_addr >> 27) == 1, 1)) {
-            if (!(sys64_ctrl_reg & 0x200)) {
-                if (__builtin_expect(sys64_ctrl_reg & 0x100, 0)) {
-                    const uint32_t sram_total_words = sizeof(pi_sram) >> 1;
-                    sram_address = (last_addr & 0x3ffff) >> 1;
-                    uint32_t next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
-                    do {
-                        while ((pio->fstat & 0x100) != 0) {
-                        }
-                        addr = pio->rxf[0];
+            if (__builtin_expect((sys64_ctrl_reg & 0x300) == 0, 1)) {
+                /* Bank 0 (0x08000000..0x0803FFFF) mirrors to 32 KB when SRAM_256K (0x400)
+                 * is set, and spans 128 KB otherwise. Higher banks (0x08040000+) stay in
+                 * their own 32 KB slices so cartridge probes never clobber bank 0. */
+                uint32_t bank = (last_addr >> 18) & 0x3;
+                uint16_t *bank_sram = sram_16 + (bank << 14);
+                uint32_t sram_mask = sram_bank_masks[bank];
+                sram_address = (last_addr >> 1) & sram_mask;
+                uint32_t next_word = bank_sram[sram_address];
+                do {
+                    while ((pio->fstat & 0x100) != 0) {
+                    }
+                    addr = pio->rxf[0];
 
-                        if (addr == 0) {
-                            pio->txf[0] = next_word;
-                            sram_address++;
-                            next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
-                        } else if (addr & 1) {
-                            if (sram_address < sram_total_words) {
-                                sram_16[sram_address] = addr >> 16;
-                            }
-                            sram_address++;
-                            next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
-                        } else {
-                            break;
-                        }
-                    } while (true);
-                } else {
-                    /* Bank 0 (0x08000000..0x0803FFFF) mirrors to 32 KB when SRAM_256K (0x400)
-                     * is set, and spans 128 KB otherwise. Higher banks (0x08040000+) stay in
-                     * their own 32 KB slices so cartridge probes (e.g. libdragon rtc_init()
-                     * writing 0x1234 to 0x08040020) never clobber 256K SRAM bank 0. */
-                    uint32_t bank = (last_addr >> 18) & 0x3;
-                    uint32_t sram_base = bank ? (bank << 14) : 0;
-                    uint32_t sram_mask = (bank || (sys64_ctrl_reg & 0x400))
-                        ? ((SRAM_256KBIT_SIZE >> 1) - 1)
-                        : ((SRAM_1MBIT_SIZE >> 1) - 1);
-                    sram_address = (last_addr >> 1) & sram_mask;
-                    uint32_t next_word = sram_16[sram_base | sram_address];
-                    do {
-                        while ((pio->fstat & 0x100) != 0) {
-                        }
-                        addr = pio->rxf[0];
+                    if (addr == 0) {
+                        pio->txf[0] = next_word;
+                        sram_address = (sram_address + 1) & sram_mask;
+                        next_word = bank_sram[sram_address];
+                    } else if (addr & 1) {
+                        bank_sram[sram_address] = addr >> 16;
+                        sram_address = (sram_address + 1) & sram_mask;
+                        next_word = bank_sram[sram_address];
+                    } else {
+                        break;
+                    }
+                } while (true);
+            } else if (!(sys64_ctrl_reg & 0x200)) {
+                const uint32_t sram_total_words = sizeof(pi_sram) >> 1;
+                sram_address = (last_addr & 0x3ffff) >> 1;
+                uint32_t next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
+                do {
+                    while ((pio->fstat & 0x100) != 0) {
+                    }
+                    addr = pio->rxf[0];
 
-                        if (addr == 0) {
-                            pio->txf[0] = next_word;
-                            sram_address = (sram_address + 1) & sram_mask;
-                            next_word = sram_16[sram_base | sram_address];
-                        } else if (addr & 1) {
-                            sram_16[sram_base | sram_address] = addr >> 16;
-                            sram_address = (sram_address + 1) & sram_mask;
-                            next_word = sram_16[sram_base | sram_address];
-                        } else {
-                            break;
+                    if (addr == 0) {
+                        pio->txf[0] = next_word;
+                        sram_address++;
+                        next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
+                    } else if (addr & 1) {
+                        if (sram_address < sram_total_words) {
+                            sram_16[sram_address] = addr >> 16;
                         }
-                    } while (true);
-                }
+                        sram_address++;
+                        next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
+                    } else {
+                        break;
+                    }
+                } while (true);
             } else if (!(last_addr & 0x00010000)) {
                 if (fram_mode == FLASH_CMD_READ_ARRAY) {
                     if (__builtin_expect(fram_erase_ptr < fram_erase_end, 0)) {

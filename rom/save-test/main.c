@@ -734,11 +734,15 @@ static const char *const menu_items[] = {
 
 #define MENU_COUNT ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
 
+static uint32_t diag_io1, diag_io2, diag_dma, diag_slow;
+
 static void draw_menu(int sel, eeprom_type_t eep_type, bool fram_present, uint32_t id0, uint32_t id1, bool rtc_ok)
 {
     console_clear();
     printf("N64cart Save Test Suite\n");
     printf("=======================\n\n");
+    printf("DBG @10000: io1=%08" PRIX32 " io2=%08" PRIX32 "\n", diag_io1, diag_io2);
+    printf("            dma=%08" PRIX32 " slo=%08" PRIX32 "\n", diag_dma, diag_slow);
     printf("Detected EEPROM  : %s\n",
            eep_type == EEPROM_16K ? "16Kbit (2048 B)" :
            (eep_type == EEPROM_4K ? "4Kbit (512 B)" : "NONE"));
@@ -825,14 +829,23 @@ int main(void)
     eeprom_type_t eep_type = eeprom_present();
     bool rtc_ok = rtc_init() && (rtc_get_source() == RTC_SOURCE_JOYBUS);
 
+    /* Read-only diagnostic of 0x08010000 before touching anything */
+    fram_setup_dom2();
+    diag_io1 = io_read(PI_FRAM_CMD);
+    diag_io2 = io_read(PI_FRAM_CMD);
+    uint32_t tmp_dma[4] __attribute__((aligned(16)));
+    pi_dma_read(tmp_dma, PI_FRAM_CMD, 4);
+    diag_dma = tmp_dma[0];
+    set_dom2_timings(0x40, 0x20, 0x0f, 0x02);
+    diag_slow = io_read(PI_FRAM_CMD);
+
     /* Non-destructive FlashRAM detection (does not erase/program anything) */
     fram_setup_dom2();
     uint32_t id0_dma = 0, id1_dma = 0, id0_cpu = 0, id1_cpu = 0;
-    uint32_t saved_cmd_word = io_read(PI_FRAM_CMD);
     bool fram_present = fram_read_id(&id0_dma, &id1_dma, &id0_cpu, &id1_cpu);
     if (!fram_present) {
-        /* Restore word at 0x08010000 in case we are in 128K SRAM mode */
-        io_write(PI_FRAM_CMD, saved_cmd_word);
+        /* Restore word at 0x08010000 in case we are in 128K/32K SRAM mode */
+        io_write(PI_FRAM_CMD, diag_dma);
     }
 
     int sel = fram_present ? 3 : ((eep_type == EEPROM_16K) ? 5 : ((eep_type == EEPROM_4K) ? 4 : 0));
