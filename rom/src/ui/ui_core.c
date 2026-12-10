@@ -17,6 +17,7 @@
 #include "imgviewer.h"
 #include "syslog.h"
 #include "core/config.h"
+#include "core/keyboard.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/usb_mgr.h"
@@ -782,6 +783,9 @@ static bool check_joypad_activity_normal(void)
             active = true;
         }
     }
+    if (keyboard_any_pressed()) {
+        active = true;
+    }
     return active;
 }
 
@@ -843,7 +847,15 @@ static bool poll_port_joybus_activity(int port)
 static bool check_joypad_activity_joybus(void)
 {
     bool active = false;
+    keyboard_poll();
+    if (keyboard_any_pressed()) {
+        active = true;
+    }
     for (int p = 0; p < JOYPAD_PORT_COUNT; p++) {
+        if (joybus_get_identifier(p, NULL) == JOYBUS_IDENTIFIER_N64_RANDNET_KEYBOARD) {
+            ss_stick_valid[p] = false;
+            continue;
+        }
         if (p != 0 && !joypad_is_connected((joypad_port_t)p)) {
             ss_stick_valid[p] = false;
             continue;
@@ -903,6 +915,7 @@ static void run_screensaver_sleep(config_ss_mode_t mode)
             poll_tick = TICKS_READ();
             if (mode == CONFIG_SS_BLACK) {
                 joypad_poll();
+                keyboard_poll();
                 if (check_joypad_activity_normal()) {
                     woke_by_input = true;
                     break;
@@ -937,6 +950,7 @@ static void run_screensaver_sleep(config_ss_mode_t mode)
     repeat_count = 0;
     if (woke_by_input) {
         ss_wake_suppress = true;
+        keyboard_clear_events();
     }
 
     ui_screensaver_reset();
@@ -948,11 +962,13 @@ static void poll_ui_input(ui_input_t *in)
     memset(in, 0, sizeof(*in));
 
     joypad_poll();
+    keyboard_poll();
 
     if (ss_wake_suppress) {
         joypad_buttons_t held_now = joypad_get_buttons_held(JOYPAD_PORT_1);
         joypad_buttons_t cur_now = joypad_get_buttons(JOYPAD_PORT_1);
-        if (held_now.raw == 0 && cur_now.raw == 0) {
+        keyboard_clear_events();
+        if (held_now.raw == 0 && cur_now.raw == 0 && !keyboard_any_pressed()) {
             ss_wake_suppress = false;
         }
         repeat_active = false;
@@ -1004,6 +1020,71 @@ static void poll_ui_input(ui_input_t *in)
     in->nav_right = in->pressed.d_right || (repeat_fire && in->held.d_right);
     in->nav_page_up = in->pressed.l || (repeat_fire && in->held.l);
     in->nav_page_down = in->pressed.r || (repeat_fire && in->held.r);
+
+    if (keyboard_poll_event(&in->kbd)) {
+        switch (in->kbd.key) {
+        case KBD_KEY_UP:
+            in->nav_up = true;
+            if (!in->kbd.repeat) {
+                in->pressed.d_up = 1;
+            }
+            break;
+        case KBD_KEY_DOWN:
+            in->nav_down = true;
+            if (!in->kbd.repeat) {
+                in->pressed.d_down = 1;
+            }
+            break;
+        case KBD_KEY_LEFT:
+            in->nav_left = true;
+            if (!in->kbd.repeat) {
+                in->pressed.d_left = 1;
+            }
+            break;
+        case KBD_KEY_RIGHT:
+            in->nav_right = true;
+            if (!in->kbd.repeat) {
+                in->pressed.d_right = 1;
+            }
+            break;
+        case KBD_KEY_PGUP:
+        case KBD_KEY_F3:
+            in->nav_page_up = true;
+            if (!in->kbd.repeat) {
+                in->pressed.l = 1;
+            }
+            break;
+        case KBD_KEY_PGDN:
+        case KBD_KEY_F4:
+            in->nav_page_down = true;
+            if (!in->kbd.repeat) {
+                in->pressed.r = 1;
+            }
+            break;
+        case KBD_KEY_ENTER:
+            in->pressed.a = 1;
+            break;
+        case KBD_KEY_ESC:
+        case KBD_KEY_BACKSPACE:
+            in->pressed.b = 1;
+            break;
+        case KBD_KEY_TAB:
+        case KBD_KEY_F2:
+            in->pressed.start = 1;
+            break;
+        case KBD_KEY_F1:
+            in->pressed.c_up = 1;
+            break;
+        case KBD_KEY_F10:
+            in->pressed.z = 1;
+            break;
+        case KBD_KEY_F5:
+            in->pressed.c_left = 1;
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 int ui_accel_step(const ui_input_t *in)
@@ -1104,6 +1185,8 @@ void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out)
         poll_ui_input(input_out);
     } else {
         joypad_poll();
+        keyboard_poll();
+        keyboard_clear_events();
     }
 
     uint16_t ss_min = config_get()->screensaver_min;

@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <libdragon.h>
 
+#include "core/keyboard.h"
+
 #define UI_MAX_DIRTY_RECTS  24
 
 typedef struct {
@@ -30,6 +32,7 @@ typedef struct {
     bool nav_page_down;
     uint32_t nav_hold_ms;
     int nav_repeat_count;
+    kbd_event_t kbd;
 } ui_input_t;
 
 typedef struct {

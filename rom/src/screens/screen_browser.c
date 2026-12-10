@@ -595,6 +595,13 @@ static void show_controls_help(void)
         "# Autoboot\n"
         "On power-on, hold or press {y}B{w} during countdown to cancel autoboot, or {y}A{w} to launch immediately.\n"
         "{d}Pressing Reset on console always returns to manager after saving game data.{w}\n"
+        "\n"
+        "# Randnet Keyboard (any port)\n"
+        "{y}Arrows / Ctrl+U,D{w} Navigate / Page up, down\n"
+        "{y}Enter / Esc, Bksp{w} Open / Back (Cancel)\n"
+        "{y}Tab or F2{w}         Context menu (Start)\n"
+        "{y}F1 / F10 / F5{w}     Help / Settings / Hide UI\n"
+        "{y}A-Z, 0-9 / Home,End{w} Jump in list, type in dialogs\n"
         "---\n"
         "{d}Config file: /n64cart.cfg{w}\n";
 
@@ -661,6 +668,42 @@ void screen_browser_run(void)
 
         /* Handle list navigation (marks only 2 rows dirty when not paging!) */
         ui_list_handle_input_dirty(&list, &in, list_x, list_y, list_w, BROWSER_ROW_H);
+
+        /* Keyboard quick navigation: Home, End, and jump-by-first-letter */
+        if (list.count > 0) {
+            if (in.kbd.key == KBD_KEY_HOME && list.selected != 0) {
+                ui_list_select(&list, 0);
+                ui_dirty_all();
+            } else if (in.kbd.key == KBD_KEY_END && list.selected != list.count - 1) {
+                ui_list_select(&list, list.count - 1);
+                ui_dirty_all();
+            } else if (in.kbd.key == KBD_KEY_CHAR && !in.kbd.repeat) {
+                char c = in.kbd.ch;
+                if (c >= 'A' && c <= 'Z') {
+                    c = (char)(c - 'A' + 'a');
+                }
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                    for (int step = 1; step <= list.count; step++) {
+                        int idx = (list.selected + step) % list.count;
+                        const file_entry_t *fe = romfs_mgr_file_at(idx);
+                        if (!fe || fe->name[0] == '\0') {
+                            continue;
+                        }
+                        char f = fe->name[0];
+                        if (f >= 'A' && f <= 'Z') {
+                            f = (char)(f - 'A' + 'a');
+                        }
+                        if (f == c) {
+                            if (idx != list.selected) {
+                                ui_list_select(&list, idx);
+                                ui_dirty_all();
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
 
         /* Advance marquee for selected long filename (marks only 1 row dirty when moving!) */
         ui_list_step_marquee(&list, list_x, list_y, list_w, BROWSER_ROW_H, browser_row_cb, NULL);

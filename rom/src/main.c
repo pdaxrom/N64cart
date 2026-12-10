@@ -11,6 +11,7 @@
 #include "n64cart.h"
 #include "syslog.h"
 #include "core/config.h"
+#include "core/keyboard.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/usb_mgr.h"
@@ -32,6 +33,7 @@ int main(void)
 
     usb_mgr_init();
     joypad_init();
+    keyboard_init();
 
     dma_wait();
     /* Reset Domain 2 PI timings in case a previous game left fast SRAM/FlashRAM timings across warm reset */

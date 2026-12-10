@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/keyboard.h"
 #include "ui/ui_core.h"
 #include "ui/ui_input.h"
 #include "ui/ui_theme.h"
@@ -34,15 +35,82 @@ static const char *const kb_act_labels[KB_ACT_COUNT] = {
     "DEL", "SPC", "CASE", "OK", "CAN"
 };
 
-static void draw_key_cell(display_context_t disp, int kx, int ky, int kw, int kh,
+static bool is_word_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+static void draw_key_cell(display_context_t disp, const ui_window_t *win, bool clear_bg,
+                          int kx, int ky, int kw, int kh,
                           const char *lbl, bool sel, uint32_t txt_col)
 {
+    if (clear_bg && !sel) {
+        ui_window_clear_rect(disp, win, kx, ky, kw, kh);
+    }
     ui_draw_box(disp, kx, ky, kw, kh, sel ? UI_COL_KEY_SEL_BG : UI_COL_KEY_BG);
     if (sel) {
         ui_draw_box(disp, kx, ky, kw, 1, UI_COL_TEXT_ACCENT);
         ui_draw_box(disp, kx, ky + kh - 1, kw, 1, UI_COL_TEXT_ACCENT);
     }
     ui_draw_text_centered(disp, kx, kw, ky + 5, lbl, txt_col);
+}
+
+static void insert_char_at(char *edit, size_t *len, size_t *cursor, size_t cap, char ch)
+{
+    if (*len >= cap) {
+        return;
+    }
+    memmove(&edit[*cursor + 1], &edit[*cursor], *len - *cursor + 1);
+    edit[*cursor] = ch;
+    (*cursor)++;
+    (*len)++;
+}
+
+static bool delete_before_cursor(char *edit, size_t *len, size_t *cursor)
+{
+    if (*cursor == 0) {
+        return false;
+    }
+    memmove(&edit[*cursor - 1], &edit[*cursor], *len - *cursor + 1);
+    (*cursor)--;
+    (*len)--;
+    return true;
+}
+
+static bool delete_at_cursor(char *edit, size_t *len, size_t cursor)
+{
+    if (cursor >= *len) {
+        return false;
+    }
+    memmove(&edit[cursor], &edit[cursor + 1], *len - cursor);
+    (*len)--;
+    return true;
+}
+
+static void build_window_layout(bool show_osk, const char *title, const char *count_str,
+                                ui_window_t *win, int *cx, int *cy, int *cw)
+{
+    win->x = 18;
+    win->w = 284;
+    win->title = title ? title : "Text Input";
+    win->title_right = count_str;
+
+    if (show_osk) {
+        win->y = 26;
+        win->h = 188;
+        win->footer = "A:Add B:Del C-L/R:Cur St:OK";
+        *cx = ui_window_content_x(win);
+        *cy = ui_window_content_y(win) + 2;
+        *cw = ui_window_content_w(win);
+    } else {
+        win->y = 82;
+        win->h = 74;
+        win->footer = "Enter:OK Esc:Cancel L/R:Cur";
+        *cx = ui_window_content_x(win);
+        *cy = ui_window_content_y(win) + 4;
+        *cw = ui_window_content_w(win);
+    }
 }
 
 bool ui_input_text(const char *title, char *buf, size_t max_len)
@@ -60,7 +128,11 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
     strncpy(edit, buf, cap);
     edit[cap] = '\0';
     size_t len = strlen(edit);
+    size_t cursor = len;
+    size_t view_start = 0;
 
+    keyboard_poll();
+    bool show_osk = !keyboard_is_connected();
     bool upper = false;
     int row = 1;
     int col = 0;
@@ -68,33 +140,20 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
     uint32_t last_blink_tick = TICKS_READ();
 
     char count_str[16];
-    ui_window_t win = {
-        .x = 18,
-        .y = 26,
-        .w = 284,
-        .h = 188,
-        .title = title ? title : "Text Input",
-        .title_right = count_str,
-        .footer = "A:Add B:Del Z:Case Start:OK",
-    };
+    ui_window_t win;
+    int cx = 0;
+    int cy = 0;
+    int cw = 0;
+    build_window_layout(show_osk, title, count_str, &win, &cx, &cy, &cw);
 
-    int cx = ui_window_content_x(&win);
-    int cy = ui_window_content_y(&win) + 2;
-    int cw = ui_window_content_w(&win);
-
-    int grid_y = cy + 26;
-    int cell_w = 26;
-    int cell_h = 18;
-    int gap_x = 1;
-    int gap_y = 2;
-    int grid_w = KB_COLS * cell_w + (KB_COLS - 1) * gap_x;
-    int grid_x = win.x + (win.w - grid_w) / 2;
-
-    int act_y = grid_y + KB_CHAR_ROWS * (cell_h + gap_y) + 4;
-    int act_w = 53;
-    int act_gap = 1;
-    int act_total_w = KB_ACT_COUNT * act_w + (KB_ACT_COUNT - 1) * act_gap;
-    int act_x0 = win.x + (win.w - act_total_w) / 2;
+    const int cell_w = 26;
+    const int cell_h = 18;
+    const int gap_x = 1;
+    const int gap_y = 2;
+    const int grid_w = KB_COLS * cell_w + (KB_COLS - 1) * gap_x;
+    const int act_w = 53;
+    const int act_gap = 1;
+    const int act_total_w = KB_ACT_COUNT * act_w + (KB_ACT_COUNT - 1) * act_gap;
 
     ui_dirty_all();
 
@@ -114,186 +173,376 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
             ui_dirty_add(cx, cy, cw, 18);
         }
 
-        int prev_row = row;
-        int prev_col = col;
+        bool pad_pressed = (joypad_get_buttons_pressed(JOYPAD_PORT_1).raw != 0);
+
+        /* Adaptive OSK visibility: hide on physical keyboard input, show on gamepad input */
+        if (!show_osk) {
+            if (!keyboard_is_connected() || pad_pressed) {
+                show_osk = true;
+                build_window_layout(show_osk, title, count_str, &win, &cx, &cy, &cw);
+                cursor_on = true;
+                last_blink_tick = now;
+                ui_dirty_all();
+                continue;
+            }
+        } else if (in.kbd.key != KBD_KEY_NONE) {
+            show_osk = false;
+            build_window_layout(show_osk, title, count_str, &win, &cx, &cy, &cw);
+            cursor_on = true;
+            last_blink_tick = now;
+            ui_dirty_all();
+        }
+
         bool text_changed = false;
+        bool cursor_moved = false;
         bool case_changed = false;
 
-        if (in.nav_up) {
-            if (row == KB_CHAR_ROWS) {
-                row = KB_CHAR_ROWS - 1;
-                col = col * 2;
-            } else if (row > 0) {
-                row--;
-            } else {
-                row = KB_CHAR_ROWS;
-                col = col / 2;
-            }
-        } else if (in.nav_down) {
-            if (row < KB_CHAR_ROWS - 1) {
-                row++;
-            } else if (row == KB_CHAR_ROWS - 1) {
-                row = KB_CHAR_ROWS;
-                col = col / 2;
-            } else {
-                row = 0;
-                col = col * 2;
-            }
-        } else if (in.nav_left) {
-            int cols = (row == KB_CHAR_ROWS) ? KB_ACT_COUNT : KB_COLS;
-            col = (col + cols - 1) % cols;
-        } else if (in.nav_right) {
-            int cols = (row == KB_CHAR_ROWS) ? KB_ACT_COUNT : KB_COLS;
-            col = (col + 1) % cols;
-        }
-
-        if (row != prev_row || col != prev_col) {
-            if (prev_row < KB_CHAR_ROWS) {
-                ui_dirty_add(grid_x + prev_col * (cell_w + gap_x),
-                             grid_y + prev_row * (cell_h + gap_y), cell_w, cell_h);
-            } else {
-                ui_dirty_add(act_x0 + prev_col * (act_w + act_gap), act_y, act_w, cell_h);
-            }
-            if (row < KB_CHAR_ROWS) {
-                ui_dirty_add(grid_x + col * (cell_w + gap_x),
-                             grid_y + row * (cell_h + gap_y), cell_w, cell_h);
-            } else {
-                ui_dirty_add(act_x0 + col * (act_w + act_gap), act_y, act_w, cell_h);
-            }
-        }
-
-        if (in.pressed.z || in.pressed.c_up) {
-            upper = !upper;
-            case_changed = true;
-        }
-        if (in.pressed.b) {
-            if (len > 0) {
-                edit[--len] = '\0';
-                text_changed = true;
-            }
-        }
-        if (in.pressed.l) {
-            ui_dirty_all();
-            return false;
-        }
-        if (in.pressed.start) {
-            if (len > 0) {
-                strncpy(buf, edit, max_len - 1);
-                buf[max_len - 1] = '\0';
+        if (!show_osk) {
+            /* Physical keyboard line editing mode */
+            switch (in.kbd.key) {
+            case KBD_KEY_ESC:
                 ui_dirty_all();
-                return true;
-            }
-        }
+                return false;
 
-        if (in.pressed.a) {
-            const char *const *rows = upper ? kb_rows_upper : kb_rows_lower;
-            if (row < KB_CHAR_ROWS) {
-                if (len < cap) {
-                    edit[len++] = rows[row][col];
-                    edit[len] = '\0';
+            case KBD_KEY_ENTER:
+                if (len > 0) {
+                    strncpy(buf, edit, max_len - 1);
+                    buf[max_len - 1] = '\0';
+                    ui_dirty_all();
+                    return true;
+                }
+                break;
+
+            case KBD_KEY_LEFT:
+                if (cursor > 0) {
+                    if (in.kbd.ctrl) {
+                        while (cursor > 0 && !is_word_char(edit[cursor - 1])) {
+                            cursor--;
+                        }
+                        while (cursor > 0 && is_word_char(edit[cursor - 1])) {
+                            cursor--;
+                        }
+                    } else {
+                        cursor--;
+                    }
+                    cursor_moved = true;
+                }
+                break;
+
+            case KBD_KEY_RIGHT:
+                if (cursor < len) {
+                    if (in.kbd.ctrl) {
+                        while (cursor < len && is_word_char(edit[cursor])) {
+                            cursor++;
+                        }
+                        while (cursor < len && !is_word_char(edit[cursor])) {
+                            cursor++;
+                        }
+                    } else {
+                        cursor++;
+                    }
+                    cursor_moved = true;
+                }
+                break;
+
+            case KBD_KEY_HOME:
+                if (cursor != 0) {
+                    cursor = 0;
+                    cursor_moved = true;
+                }
+                break;
+
+            case KBD_KEY_END:
+                if (cursor != len) {
+                    cursor = len;
+                    cursor_moved = true;
+                }
+                break;
+
+            case KBD_KEY_BACKSPACE:
+                if (in.kbd.shift) {
+                    if (delete_at_cursor(edit, &len, cursor)) {
+                        text_changed = true;
+                    }
+                } else if (delete_before_cursor(edit, &len, &cursor)) {
                     text_changed = true;
                 }
-            } else {
-                switch (col) {
-                case 0: /* DEL */
-                    if (len > 0) {
-                        edit[--len] = '\0';
+                break;
+
+            case KBD_KEY_CHAR:
+                if (in.kbd.ctrl) {
+                    char c = in.kbd.ch;
+                    if (c >= 'A' && c <= 'Z') {
+                        c = (char)(c - 'A' + 'a');
+                    }
+                    if (c == 'a' && cursor != 0) {
+                        cursor = 0;
+                        cursor_moved = true;
+                    } else if (c == 'e' && cursor != len) {
+                        cursor = len;
+                        cursor_moved = true;
+                    } else if (c == 'd' && delete_at_cursor(edit, &len, cursor)) {
+                        text_changed = true;
+                    } else if (c == 'u' && len > 0) {
+                        edit[0] = '\0';
+                        len = 0;
+                        cursor = 0;
+                        text_changed = true;
+                    } else if (c == 'k' && cursor < len) {
+                        edit[cursor] = '\0';
+                        len = cursor;
                         text_changed = true;
                     }
-                    break;
-                case 1: /* SPC */
-                    if (len < cap) {
-                        edit[len++] = ' ';
-                        edit[len] = '\0';
+                } else if (!in.kbd.alt) {
+                    char ch = in.kbd.ch;
+                    if (ch >= 0x20 && ch <= 0x7E && ch != '/' && ch != '\\' && len < cap) {
+                        insert_char_at(edit, &len, &cursor, cap, ch);
                         text_changed = true;
                     }
-                    break;
-                case 2: /* CASE */
-                    upper = !upper;
-                    case_changed = true;
-                    break;
-                case 3: /* OK */
-                    if (len > 0) {
-                        strncpy(buf, edit, max_len - 1);
-                        buf[max_len - 1] = '\0';
-                        ui_dirty_all();
-                        return true;
-                    }
-                    break;
-                case 4: /* CAN */
-                    ui_dirty_all();
-                    return false;
                 }
+                break;
+
+            default:
+                break;
+            }
+        } else {
+            /* On-screen keyboard mode (gamepad) */
+            int grid_y = cy + 26;
+            int grid_x = win.x + (win.w - grid_w) / 2;
+            int act_y = grid_y + KB_CHAR_ROWS * (cell_h + gap_y) + 4;
+            int act_x0 = win.x + (win.w - act_total_w) / 2;
+
+            int prev_row = row;
+            int prev_col = col;
+
+            if (in.nav_up) {
+                if (row == KB_CHAR_ROWS) {
+                    row = KB_CHAR_ROWS - 1;
+                    col = col * 2;
+                } else if (row > 0) {
+                    row--;
+                } else {
+                    row = KB_CHAR_ROWS;
+                    col = col / 2;
+                }
+            } else if (in.nav_down) {
+                if (row < KB_CHAR_ROWS - 1) {
+                    row++;
+                } else if (row == KB_CHAR_ROWS - 1) {
+                    row = KB_CHAR_ROWS;
+                    col = col / 2;
+                } else {
+                    row = 0;
+                    col = col * 2;
+                }
+            } else if (in.nav_left) {
+                int cols = (row == KB_CHAR_ROWS) ? KB_ACT_COUNT : KB_COLS;
+                col = (col + cols - 1) % cols;
+            } else if (in.nav_right) {
+                int cols = (row == KB_CHAR_ROWS) ? KB_ACT_COUNT : KB_COLS;
+                col = (col + 1) % cols;
+            }
+
+            if (row != prev_row || col != prev_col) {
+                if (prev_row < KB_CHAR_ROWS) {
+                    ui_dirty_add(grid_x + prev_col * (cell_w + gap_x),
+                                 grid_y + prev_row * (cell_h + gap_y), cell_w, cell_h);
+                } else {
+                    ui_dirty_add(act_x0 + prev_col * (act_w + act_gap), act_y, act_w, cell_h);
+                }
+                if (row < KB_CHAR_ROWS) {
+                    ui_dirty_add(grid_x + col * (cell_w + gap_x),
+                                 grid_y + row * (cell_h + gap_y), cell_w, cell_h);
+                } else {
+                    ui_dirty_add(act_x0 + col * (act_w + act_gap), act_y, act_w, cell_h);
+                }
+            }
+
+            if (in.pressed.c_left && cursor > 0) {
+                cursor--;
+                cursor_moved = true;
+            } else if (in.pressed.c_right && cursor < len) {
+                cursor++;
+                cursor_moved = true;
+            }
+
+            if (in.pressed.z || in.pressed.c_up) {
+                upper = !upper;
+                case_changed = true;
+            }
+            if (in.pressed.b) {
+                if (delete_before_cursor(edit, &len, &cursor)) {
+                    text_changed = true;
+                }
+            }
+            if (in.pressed.l) {
+                ui_dirty_all();
+                return false;
+            }
+            if (in.pressed.start) {
+                if (len > 0) {
+                    strncpy(buf, edit, max_len - 1);
+                    buf[max_len - 1] = '\0';
+                    ui_dirty_all();
+                    return true;
+                }
+            }
+
+            if (in.pressed.a) {
+                const char *const *rows = upper ? kb_rows_upper : kb_rows_lower;
+                if (row < KB_CHAR_ROWS) {
+                    if (len < cap) {
+                        insert_char_at(edit, &len, &cursor, cap, rows[row][col]);
+                        text_changed = true;
+                    }
+                } else {
+                    switch (col) {
+                    case 0: /* DEL */
+                        if (delete_before_cursor(edit, &len, &cursor)) {
+                            text_changed = true;
+                        }
+                        break;
+                    case 1: /* SPC */
+                        if (len < cap) {
+                            insert_char_at(edit, &len, &cursor, cap, ' ');
+                            text_changed = true;
+                        }
+                        break;
+                    case 2: /* CASE */
+                        upper = !upper;
+                        case_changed = true;
+                        break;
+                    case 3: /* OK */
+                        if (len > 0) {
+                            strncpy(buf, edit, max_len - 1);
+                            buf[max_len - 1] = '\0';
+                            ui_dirty_all();
+                            return true;
+                        }
+                        break;
+                    case 4: /* CAN */
+                        ui_dirty_all();
+                        return false;
+                    }
+                }
+            }
+
+            if (case_changed) {
+                ui_dirty_add(grid_x, grid_y, grid_w, KB_CHAR_ROWS * (cell_h + gap_y));
+                ui_dirty_add(act_x0 + 2 * (act_w + act_gap), act_y, act_w, cell_h);
             }
         }
 
-        if (text_changed) {
+        if (text_changed || cursor_moved) {
             cursor_on = true;
             last_blink_tick = now;
             ui_dirty_add(cx, cy, cw, 18);
-            ui_dirty_add(win.x + win.w - 64, win.y + 1, 63, 16);
-        }
-        if (case_changed) {
-            ui_dirty_add(grid_x, grid_y, grid_w, KB_CHAR_ROWS * (cell_h + gap_y));
-            ui_dirty_add(act_x0 + 2 * (act_w + act_gap), act_y, act_w, cell_h);
+            if (text_changed) {
+                ui_dirty_add(win.x + win.w - 64, win.y + 1, 63, 16);
+            }
         }
 
         if (ui_dirty_is_view_pending()) {
             snprintf(count_str, sizeof(count_str), "%u/%u", (unsigned)len, (unsigned)cap);
 
+            int max_vis = (cw - 8) / UI_FONT_W;
+            if (max_vis < 2) {
+                max_vis = 2;
+            }
+            if (len < (size_t)max_vis) {
+                view_start = 0;
+            } else {
+                if (cursor < view_start) {
+                    view_start = cursor;
+                } else if (cursor == view_start && view_start > 0) {
+                    view_start = (view_start > 4) ? (view_start - 4) : 0;
+                } else if (cursor >= view_start + (size_t)max_vis) {
+                    view_start = cursor - (size_t)max_vis + 1;
+                }
+                if (view_start > len) {
+                    view_start = len;
+                }
+            }
+
             ui_frame_t frame;
             if (ui_render_begin(&frame)) {
                 if (frame.full_redraw) {
                     ui_window_draw_root(frame.disp, &win);
+                    if (!show_osk) {
+                        ui_draw_text_centered(frame.disp, cx, cw, cy + 23,
+                                              "Gamepad button: on-screen keyboard", UI_COL_TEXT_DIM);
+                    }
                 } else if (ui_render_rect_dirty(&frame, win.x + win.w - 64, win.y + 1, 63, 16)) {
                     ui_window_redraw_title_right(frame.disp, &win, 64);
                 }
 
                 if (ui_render_rect_dirty(&frame, cx, cy, cw, 18)) {
                     ui_draw_frame(frame.disp, cx, cy, cw, 18, UI_COL_INPUT_BG, UI_COL_DIVIDER);
-                    char display_text[68];
-                    snprintf(display_text, sizeof(display_text), "%s%s", edit, cursor_on ? "_" : " ");
-                    int max_vis = (cw - 8) / UI_FONT_W;
-                    int dlen = (int)strlen(display_text);
-                    const char *shown = display_text;
-                    if (dlen > max_vis && max_vis > 0) {
-                        shown = display_text + (dlen - max_vis);
+
+                    char vis_buf[64];
+                    size_t avail = len - view_start;
+                    size_t show_len = (avail < (size_t)max_vis) ? avail : (size_t)max_vis;
+                    if (show_len >= sizeof(vis_buf)) {
+                        show_len = sizeof(vis_buf) - 1;
                     }
+                    memcpy(vis_buf, edit + view_start, show_len);
+                    vis_buf[show_len] = '\0';
+
                     ui_draw_text_clipped(frame.disp, cx + 4, cy + 5, cw - 8, UI_FONT_H + 2, 0,
-                                         shown, UI_COL_TEXT);
+                                         vis_buf, UI_COL_TEXT);
+
+                    if (cursor_on) {
+                        int cur_col = (int)(cursor - view_start);
+                        int cur_x = cx + 4 + cur_col * UI_FONT_W;
+                        if (cur_col > 0) {
+                            cur_x--;
+                        }
+                        if (cur_x >= cx + 2 && cur_x < cx + cw - 2) {
+                            ui_draw_box(frame.disp, cur_x, cy + 3, 2, UI_FONT_H + 4, UI_COL_TEXT_ACCENT);
+                        }
+                    }
                 }
 
-                const char *const *rows = upper ? kb_rows_upper : kb_rows_lower;
-                for (int r = 0; r < KB_CHAR_ROWS; r++) {
-                    for (int c = 0; c < KB_COLS; c++) {
-                        int kx = grid_x + c * (cell_w + gap_x);
-                        int ky = grid_y + r * (cell_h + gap_y);
-                        if (!ui_render_rect_dirty(&frame, kx, ky, cell_w, cell_h)) {
+                if (show_osk) {
+                    int grid_y = cy + 26;
+                    int grid_x = win.x + (win.w - grid_w) / 2;
+                    int act_y = grid_y + KB_CHAR_ROWS * (cell_h + gap_y) + 4;
+                    int act_x0 = win.x + (win.w - act_total_w) / 2;
+
+                    const char *const *rows = upper ? kb_rows_upper : kb_rows_lower;
+                    for (int r = 0; r < KB_CHAR_ROWS; r++) {
+                        for (int c = 0; c < KB_COLS; c++) {
+                            int kx = grid_x + c * (cell_w + gap_x);
+                            int ky = grid_y + r * (cell_h + gap_y);
+                            if (!ui_render_rect_dirty(&frame, kx, ky, cell_w, cell_h)) {
+                                continue;
+                            }
+                            bool sel = (row == r && col == c);
+                            char ch[2] = { rows[r][c], '\0' };
+                            draw_key_cell(frame.disp, &win, !frame.full_redraw,
+                                          kx, ky, cell_w, cell_h, ch, sel,
+                                          sel ? UI_COL_TEXT_ACCENT : UI_COL_TEXT);
+                        }
+                    }
+
+                    for (int a = 0; a < KB_ACT_COUNT; a++) {
+                        int ax = act_x0 + a * (act_w + act_gap);
+                        if (!ui_render_rect_dirty(&frame, ax, act_y, act_w, cell_h)) {
                             continue;
                         }
-                        bool sel = (row == r && col == c);
-                        char ch[2] = { rows[r][c], '\0' };
-                        draw_key_cell(frame.disp, kx, ky, cell_w, cell_h, ch, sel,
-                                      sel ? UI_COL_TEXT_ACCENT : UI_COL_TEXT);
+                        bool sel = (row == KB_CHAR_ROWS && col == a);
+                        const char *lbl = (a == 2) ? (upper ? "abc" : "ABC") : kb_act_labels[a];
+                        uint32_t col_txt = UI_COL_TEXT;
+                        if (a == 3) {
+                            col_txt = UI_COL_TEXT_OK;
+                        } else if (a == 4) {
+                            col_txt = UI_COL_TEXT_ERR;
+                        } else if (sel) {
+                            col_txt = UI_COL_TEXT_ACCENT;
+                        }
+                        draw_key_cell(frame.disp, &win, !frame.full_redraw,
+                                      ax, act_y, act_w, cell_h, lbl, sel, col_txt);
                     }
-                }
-
-                for (int a = 0; a < KB_ACT_COUNT; a++) {
-                    int ax = act_x0 + a * (act_w + act_gap);
-                    if (!ui_render_rect_dirty(&frame, ax, act_y, act_w, cell_h)) {
-                        continue;
-                    }
-                    bool sel = (row == KB_CHAR_ROWS && col == a);
-                    const char *lbl = (a == 2) ? (upper ? "abc" : "ABC") : kb_act_labels[a];
-                    uint32_t col_txt = UI_COL_TEXT;
-                    if (a == 3) {
-                        col_txt = UI_COL_TEXT_OK;
-                    } else if (a == 4) {
-                        col_txt = UI_COL_TEXT_ERR;
-                    } else if (sel) {
-                        col_txt = UI_COL_TEXT_ACCENT;
-                    }
-                    draw_key_cell(frame.disp, ax, act_y, act_w, cell_h, lbl, sel, col_txt);
                 }
 
                 ui_render_end(&frame);

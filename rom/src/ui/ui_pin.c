@@ -52,6 +52,21 @@ bool ui_pin_input(const char *title, const char *prompt, char pin_out[5], bool m
             ui_dirty_all();
         }
 
+        if (in.kbd.key == KBD_KEY_BACKSPACE) {
+            in.pressed.b = 0;
+            if (pos > 0) {
+                pos--;
+            }
+            digits[pos] = 0;
+            ui_dirty_add(cx, box_y - 11, cw, box_h + 22);
+        } else if (in.kbd.key == KBD_KEY_CHAR && in.kbd.ch >= '0' && in.kbd.ch <= '9') {
+            digits[pos] = in.kbd.ch - '0';
+            if (pos < 3) {
+                pos++;
+            }
+            ui_dirty_add(cx, box_y - 11, cw, box_h + 22);
+        }
+
         if (in.pressed.b) {
             ui_dirty_all();
             return false;

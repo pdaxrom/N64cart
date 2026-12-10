@@ -10,6 +10,7 @@
 
 #include "syslog.h"
 #include "core/config.h"
+#include "core/keyboard.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "screens/screen_autoboot.h"
@@ -94,15 +95,26 @@ void screen_autoboot_run(void)
         ui_surface_show_cached(raw_disp, &cached);
 
         joypad_poll();
+        keyboard_poll();
         joypad_buttons_t pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
         joypad_buttons_t held = joypad_get_buttons_held(JOYPAD_PORT_1);
+        kbd_event_t kev;
+        bool kbd_cancel = false;
+        bool kbd_boot = false;
+        if (keyboard_poll_event(&kev)) {
+            if (kev.key == KBD_KEY_ESC || kev.key == KBD_KEY_BACKSPACE) {
+                kbd_cancel = true;
+            } else if (kev.key == KBD_KEY_ENTER) {
+                kbd_boot = true;
+            }
+        }
 
-        if (pressed.b || held.b) {
+        if (pressed.b || held.b || kbd_cancel) {
             syslog(LOG_INFO, "autoboot: cancelled by user");
             return;
         }
 
-        if (pressed.a || pressed.start || elapsed >= total_ticks) {
+        if (pressed.a || pressed.start || kbd_boot || elapsed >= total_ticks) {
             break;
         }
     }
