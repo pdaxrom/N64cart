@@ -102,7 +102,7 @@ static void build_hires_font_cache(void)
             const uint8_t *src = pixels + ((size_t)(gy + row) * sp_w + gx) * 4;
             for (int col = 0; col < glyph_w; col++) {
                 if (src[col * 4 + 3] != 0 || src[col * 4 + 0] != 0) {
-                    mask |= (uint16_t)(0x8000u >> col);
+                    mask |= (uint16_t)(0x8000 >> col);
                 }
             }
             hires_font_bits[ch][row] = mask;
@@ -121,7 +121,7 @@ static void build_lores_font_cache(void)
     uint32_t cell[8 * 8];
     surface_t surf = surface_make(cell, FMT_RGBA32, 8, 8, 8 * 4);
     graphics_set_default_font();
-    graphics_set_color(0xffffffffu, 0x00000000u);
+    graphics_set_color(0xffffffff, 0x00000000);
 
     memset(lores_font_bits, 0, sizeof(lores_font_bits));
     for (int ch = 0; ch < 256; ch++) {
@@ -130,8 +130,8 @@ static void build_lores_font_cache(void)
         for (int row = 0; row < 8; row++) {
             uint8_t mask = 0;
             for (int col = 0; col < 8; col++) {
-                if (cell[row * 8 + col] != 0u) {
-                    mask |= (uint8_t)(0x80u >> col);
+                if (cell[row * 8 + col] != 0) {
+                    mask |= (uint8_t)(0x80 >> col);
                 }
             }
             lores_font_bits[ch][row] = mask;
@@ -414,33 +414,33 @@ void ui_surface_show_cached(display_context_t raw_disp, const surface_t *cached_
 static inline uint32_t blend_px_swar(uint32_t dst, uint32_t inv_a, uint64_t fg_pre16)
 {
     uint64_t bg = ((uint64_t)(dst >> 24) << 32) |
-                  ((uint64_t)((dst >> 16) & 0xffu) << 16) |
-                  ((uint64_t)((dst >> 8) & 0xffu));
+                  ((uint64_t)((dst >> 16) & 0xff) << 16) |
+                  ((uint64_t)((dst >> 8) & 0xff));
     uint64_t res = ((bg * inv_a) >> 8) + fg_pre16;
     return ((uint32_t)(res >> 32) << 24) |
-           (((uint32_t)res & 0x00ff0000u)) |
-           (((uint32_t)res & 0xffu) << 8) | 0xffu;
+           (((uint32_t)res & 0x00ff0000)) |
+           (((uint32_t)res & 0xff) << 8) | 0xff;
 }
 
 static void fast_blend_row(uint32_t *dst, const uint32_t *src, int pw, uint32_t color)
 {
-    uint32_t a = color & 0xffu;
-    if (a == 0u) {
+    uint32_t a = color & 0xff;
+    if (a == 0) {
         if (dst != src) {
             memcpy(dst, src, (size_t)pw * 4);
         }
         return;
     }
 
-    uint32_t r = (color >> 24) & 0xffu;
-    uint32_t g = (color >> 16) & 0xffu;
-    uint32_t b = (color >> 8) & 0xffu;
+    uint32_t r = (color >> 24) & 0xff;
+    uint32_t g = (color >> 16) & 0xff;
+    uint32_t b = (color >> 8) & 0xff;
 
-    if (a >= 250u) {
-        uint32_t solid = color | 0xffu;
+    if (a >= 250) {
+        uint32_t solid = color | 0xff;
         uint64_t solid64 = ((uint64_t)solid << 32) | solid;
         int rem = pw;
-        if (((uintptr_t)dst & 7u) && rem > 0) {
+        if (((uintptr_t)dst & 7) && rem > 0) {
             *dst++ = solid;
             rem--;
         }
@@ -464,14 +464,14 @@ static void fast_blend_row(uint32_t *dst, const uint32_t *src, int pw, uint32_t 
         return;
     }
 
-    if (a == 128u) {
-        uint32_t fg = ((r >> 1) << 24) | ((g >> 1) << 16) | ((b >> 1) << 8) | 0xffu;
+    if (a == 128) {
+        uint32_t fg = ((r >> 1) << 24) | ((g >> 1) << 16) | ((b >> 1) << 8) | 0xff;
         uint64_t fg64 = ((uint64_t)fg << 32) | fg;
         const uint64_t mask64 = 0x7f7f7f007f7f7f00ull;
         int rem = pw;
-        if ((((uintptr_t)dst & 7u) == ((uintptr_t)src & 7u))) {
-            if (((uintptr_t)dst & 7u) && rem > 0) {
-                *dst++ = ((*src++ >> 1) & 0x7f7f7f00u) + fg;
+        if ((((uintptr_t)dst & 7) == ((uintptr_t)src & 7))) {
+            if (((uintptr_t)dst & 7) && rem > 0) {
+                *dst++ = ((*src++ >> 1) & 0x7f7f7f00) + fg;
                 rem--;
             }
             uint64_t *d64 = (uint64_t *)dst;
@@ -493,12 +493,12 @@ static void fast_blend_row(uint32_t *dst, const uint32_t *src, int pw, uint32_t 
             src = (const uint32_t *)s64;
         }
         while (rem-- > 0) {
-            *dst++ = ((*src++ >> 1) & 0x7f7f7f00u) + fg;
+            *dst++ = ((*src++ >> 1) & 0x7f7f7f00) + fg;
         }
         return;
     }
 
-    uint32_t inv_a = 255u - a;
+    uint32_t inv_a = 255 - a;
     uint64_t fg_pre16 = (((uint64_t)((r * a) >> 8)) << 32) |
                         (((uint64_t)((g * a) >> 8)) << 16) |
                         ((uint64_t)((b * a) >> 8));
@@ -537,7 +537,7 @@ static void fast_fill_rect32(display_context_t disp, int px, int py, int pw, int
     if (py + ph > disp->height) {
         ph = disp->height - py;
     }
-    if (pw <= 0 || ph <= 0 || (color & 0xffu) == 0u) {
+    if (pw <= 0 || ph <= 0 || (color & 0xff) == 0) {
         return;
     }
 
@@ -636,16 +636,16 @@ void ui_blend_bg_rect(display_context_t disp, int vx, int vy, int vw, int vh, ui
             dst += disp->stride;
         }
     } else {
-        uint32_t a = overlay_color & 0xffu;
+        uint32_t a = overlay_color & 0xff;
         uint32_t solid_bg = UI_COL_SCREEN_BG;
-        if (a > 0u) {
-            if (a >= 250u) {
-                solid_bg = overlay_color | 0xffu;
+        if (a > 0) {
+            if (a >= 250) {
+                solid_bg = overlay_color | 0xff;
             } else {
-                uint32_t inv_a = 255u - a;
-                uint32_t r = (overlay_color >> 24) & 0xffu;
-                uint32_t g = (overlay_color >> 16) & 0xffu;
-                uint32_t b = (overlay_color >> 8) & 0xffu;
+                uint32_t inv_a = 255 - a;
+                uint32_t r = (overlay_color >> 24) & 0xff;
+                uint32_t g = (overlay_color >> 16) & 0xff;
+                uint32_t b = (overlay_color >> 8) & 0xff;
                 uint64_t fg_pre16 = (((uint64_t)((r * a) >> 8)) << 32) |
                                     (((uint64_t)((g * a) >> 8)) << 16) |
                                     ((uint64_t)((b * a) >> 8));
@@ -807,12 +807,12 @@ static bool poll_port_joybus_activity(int port)
         input[JOYBUS_BLOCK_SIZE - 1] = 0x01;
 
         joybus_exec(input, output);
-        if (output[port + 1] & 0xC0u) {
+        if (output[port + 1] & 0xC0) {
             ss_stick_valid[port] = false;
             return false;
         }
-        bool btn_pressed = ((output[recv_off] & 0x1Fu) != 0) ||
-                           ((output[recv_off + 1] & 0x7Fu) != 0);
+        bool btn_pressed = ((output[recv_off] & 0x1F) != 0) ||
+                           ((output[recv_off + 1] & 0x7F) != 0);
         int8_t sx = (int8_t)((int)output[recv_off + 2] - 128);
         int8_t sy = (int8_t)((int)output[recv_off + 3] - 128);
         bool stick_moved = screensaver_check_stick_delta(port, sx, sy);
@@ -828,7 +828,7 @@ static bool poll_port_joybus_activity(int port)
     input[JOYBUS_BLOCK_SIZE - 1] = 0x01;
 
     joybus_exec(input, output);
-    if (output[port + 1] & 0xC0u) {
+    if (output[port + 1] & 0xC0) {
         ss_stick_valid[port] = false;
         return false;
     }
@@ -1011,10 +1011,10 @@ int ui_accel_step(const ui_input_t *in)
     if (!in || in->nav_repeat_count <= 0) {
         return 1;
     }
-    if (in->nav_hold_ms >= 1500u) {
+    if (in->nav_hold_ms >= 1500) {
         return 5;
     }
-    if (in->nav_hold_ms >= 900u) {
+    if (in->nav_hold_ms >= 900) {
         return 3;
     }
     return 1;
@@ -1118,7 +1118,7 @@ void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out)
     }
 
     screensaver_advance_idle(TICKS_READ());
-    if (ss_idle_ms >= (uint32_t)ss_min * 60000u) {
+    if (ss_idle_ms >= (uint32_t)ss_min * 60000) {
         run_screensaver_sleep(config_get()->screensaver_mode);
         if (input_out) {
             memset(input_out, 0, sizeof(*input_out));
@@ -1237,7 +1237,7 @@ void ui_draw_box(display_context_t disp, int vx, int vy, int vw, int vh, uint32_
 
 void ui_draw_frame(display_context_t disp, int vx, int vy, int vw, int vh, uint32_t bg, uint32_t border)
 {
-    if ((bg & 0xffu) > 0u) {
+    if ((bg & 0xff) > 0) {
         ui_draw_box(disp, vx + vw, vy + 2, 2, vh, UI_COL_WIN_SHADOW);
         ui_draw_box(disp, vx + 2, vy + vh, vw - 2, 2, UI_COL_WIN_SHADOW);
         ui_draw_box(disp, vx, vy, vw, vh, bg);
@@ -1273,7 +1273,7 @@ static void draw_hires_text_clipped_px(display_context_t disp, int px, int py,
         return;
     }
 
-    uint32_t color = fg | 0xffu;
+    uint32_t color = fg | 0xff;
     int y_start = (py < clip_y0) ? (clip_y0 - py) : 0;
     int y_end = (py + 16 > clip_y1) ? (clip_y1 - py) : 16;
     if (y_start >= y_end) {
@@ -1302,7 +1302,7 @@ static void draw_hires_text_clipped_px(display_context_t disp, int px, int py,
                 continue;
             }
             uint32_t *dst = (uint32_t *)(base + (size_t)(py + row) * stride) + cx;
-            uint16_t bit = (uint16_t)(0x8000u >> x_start);
+            uint16_t bit = (uint16_t)(0x8000 >> x_start);
             for (int col = x_start; col < x_end; col++, bit >>= 1) {
                 if (bits & bit) {
                     dst[col] = color;
@@ -1336,7 +1336,7 @@ static void draw_lores_text_clipped_px(display_context_t disp, int px, int py,
         return;
     }
 
-    uint32_t color = fg | 0xffu;
+    uint32_t color = fg | 0xff;
     int y_start = (py < clip_y0) ? (clip_y0 - py) : 0;
     int y_end = (py + 8 > clip_y1) ? (clip_y1 - py) : 8;
     if (y_start >= y_end) {
@@ -1365,7 +1365,7 @@ static void draw_lores_text_clipped_px(display_context_t disp, int px, int py,
                 continue;
             }
             uint32_t *dst = (uint32_t *)(base + (size_t)(py + row) * stride) + cx;
-            uint8_t bit = (uint8_t)(0x80u >> x_start);
+            uint8_t bit = (uint8_t)(0x80 >> x_start);
             for (int col = x_start; col < x_end; col++, bit >>= 1) {
                 if (bits & bit) {
                     dst[col] = color;

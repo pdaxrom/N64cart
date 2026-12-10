@@ -17,7 +17,7 @@
 #define UI_RGBA(r, g, b, a) \
     (((uint32_t)(r) << 24) | ((uint32_t)(g) << 16) | ((uint32_t)(b) << 8) | (uint32_t)(a))
 
-#define UI_COL_TRANSPARENT   0x00000000u
+#define UI_COL_TRANSPARENT   0x00000000
 #define UI_COL_SCREEN_BG     UI_RGBA(16, 22, 34, 255)
 #define UI_COL_DIM_OVERLAY   UI_RGBA(0, 0, 0, 128)
 #define UI_COL_WIN_SHADOW    UI_RGBA(0, 0, 0, 128)

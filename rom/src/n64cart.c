@@ -28,7 +28,7 @@ static void ensure_hw_caps(void)
     hw_caps_inited = true;
     if (pi_io_read(N64CART_ID) == N64CART_ID_MAGIC) {
         uint32_t c = pi_io_read(N64CART_HW_CAPS);
-        if (c != 0xdeadbeefu) {
+        if (c != 0xdeadbeef) {
             hw_caps_cached = c;
             hw_caps_present = true;
         }
@@ -293,7 +293,7 @@ uint32_t n64cart_fw_size(void)
 uint32_t n64cart_fw_version(void)
 {
     uint32_t v = pi_io_read(N64CART_FW_VER);
-    if (v == 0xdeadbeefu || v == 0u || v > 0xffffu) {
+    if (v == 0xdeadbeef || v == 0 || v > 0xffff) {
         return 0;
     }
     return v;
@@ -302,7 +302,7 @@ uint32_t n64cart_fw_version(void)
 uint32_t n64cart_fw_hash(void)
 {
     uint32_t h = pi_io_read(N64CART_FW_HASH);
-    if (h == 0xdeadbeefu) {
+    if (h == 0xdeadbeef) {
         return 0;
     }
     return h;

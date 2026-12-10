@@ -162,11 +162,11 @@ static void show_system_info(void)
     if (fw_ver != 0) {
         if (fw_hash != 0) {
             snprintf(line_fw, sizeof(line_fw), "Cart FW: v%lu.%lu (%07lx)",
-                     (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xffu),
+                     (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xff),
                      (unsigned long)fw_hash);
         } else {
             snprintf(line_fw, sizeof(line_fw), "Cart FW: v%lu.%lu",
-                     (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xffu));
+                     (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xff));
         }
     } else {
         snprintf(line_fw, sizeof(line_fw), "Cart FW: legacy (<1.14)");
@@ -278,8 +278,8 @@ static void settings_row_cb(int index, char *left_buf, size_t left_size,
     case SET_AUTOBOOT_DELAY:
         romfs_mgr_safe_copy(left_buf, left_size, "Autoboot Delay");
         snprintf(right_buf, right_size, "< %lu.%lus >",
-                 (unsigned long)(cfg->autoboot_delay_ms / 1000u),
-                 (unsigned long)((cfg->autoboot_delay_ms % 1000u) / 100u));
+                 (unsigned long)(cfg->autoboot_delay_ms / 1000),
+                 (unsigned long)((cfg->autoboot_delay_ms % 1000) / 100));
         break;
     case SET_RTC_TIME:
         romfs_mgr_safe_copy(left_buf, left_size, "Date & Time");

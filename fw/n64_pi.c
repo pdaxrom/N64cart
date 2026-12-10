@@ -40,40 +40,40 @@ static uint32_t sram_bank_masks[4] = {
     (SRAM_256KBIT_SIZE >> 1) - 1,
 };
 
-#define N64CART_ID_MAGIC           0x4E363443u /* "N64C" */
+#define N64CART_ID_MAGIC           0x4E363443 /* "N64C" */
 
 #if defined(N64CART_RP2040_V2)
-#define N64CART_BOARD_ID           1u
+#define N64CART_BOARD_ID           1
 #elif defined(N64CART_RP2040_V3)
-#define N64CART_BOARD_ID           2u
+#define N64CART_BOARD_ID           2
 #elif defined(N64CART_RP2040_PICO)
-#define N64CART_BOARD_ID           3u
+#define N64CART_BOARD_ID           3
 #elif defined(N64CART_RP2040_PICO_LITE)
-#define N64CART_BOARD_ID           4u
+#define N64CART_BOARD_ID           4
 #else
-#define N64CART_BOARD_ID           0u
+#define N64CART_BOARD_ID           0
 #endif
 
 #if defined(CONFIG_REGION_PAL) && (CONFIG_REGION_PAL == 1)
-#define N64CART_REGION_ID          0x10u
+#define N64CART_REGION_ID          0x10
 #else
-#define N64CART_REGION_ID          0x00u
+#define N64CART_REGION_ID          0x00
 #endif
 
-#define N64CART_CAP_LED            0x00000100u
-#define N64CART_CAP_RGB_LED        0x00000200u
-#define N64CART_CAP_UART           0x00000400u
-#define N64CART_CAP_USB            0x00000800u
-#define N64CART_CAP_FLASH_ADDR32   0x00001000u
-#define N64CART_CAP_SI_EEPROM_RTC  0x00002000u
-#define N64CART_CAP_SRAM_256K      0x00004000u
-#define N64CART_CAP_CIC_AUTO       0x00008000u
-#define N64CART_CAP_UART_QUIET     0x00010000u
-#define N64CART_CAP_UART_IRQ       0x00020000u
+#define N64CART_CAP_LED            0x00000100
+#define N64CART_CAP_RGB_LED        0x00000200
+#define N64CART_CAP_UART           0x00000400
+#define N64CART_CAP_USB            0x00000800
+#define N64CART_CAP_FLASH_ADDR32   0x00001000
+#define N64CART_CAP_SI_EEPROM_RTC  0x00002000
+#define N64CART_CAP_SRAM_256K      0x00004000
+#define N64CART_CAP_CIC_AUTO       0x00008000
+#define N64CART_CAP_UART_QUIET     0x00010000
+#define N64CART_CAP_UART_IRQ       0x00020000
 
 static uint32_t get_hw_caps(void)
 {
-    uint32_t caps = N64CART_BOARD_ID | (cic_is_pal() ? 0x10u : 0x00u) | N64CART_CAP_SRAM_256K;
+    uint32_t caps = N64CART_BOARD_ID | (cic_is_pal() ? 0x10 : 0x00) | N64CART_CAP_SRAM_256K;
 #if !defined(CONFIG_CIC_AUTO_REGION) || (CONFIG_CIC_AUTO_REGION == 1)
     caps |= N64CART_CAP_CIC_AUTO;
 #endif
@@ -132,7 +132,7 @@ void n64_int_unlock(uint32_t save)
 void n64_int_update_locked(void)
 {
 #ifndef N64CART_RP2040_PICO
-    bool usb_active = ((usb64_ctrl_reg & 0x8010u) == 0x8010u);
+    bool usb_active = ((usb64_ctrl_reg & 0x8010) == 0x8010);
     bool uart_active = ((uart64_ctrl_reg & (UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND)) ==
                         (UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND));
     gpio_put(N64_INT, (usb_active || uart_active) ? 0 : 1);
@@ -159,7 +159,7 @@ void n64_uart_irq_init(void)
     /* Set RX FIFO watermark to 1/8 full (4 bytes); RTIM catches 1-3 byte bursts after 32 bit times */
     hw_clear_bits(&uart_get_hw(UART_ID)->ifls, UART_UARTIFLS_RXIFLSEL_BITS);
     uart_get_hw(UART_ID)->imsc = 0;
-    uart_get_hw(UART_ID)->icr = 0x7ffu;
+    uart_get_hw(UART_ID)->icr = 0x7ff;
     cart_irq_enable(UART0_IRQ);
 #endif
 }
@@ -172,7 +172,7 @@ void n64_uart_ctrl_reset(void)
     uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
 #endif
     uart64_ctrl_reg = 0;
-    usb64_ctrl_reg &= ~0x8000u;
+    usb64_ctrl_reg &= ~0x8000;
     n64_int_update_locked();
     n64_int_unlock(save);
 }
@@ -240,10 +240,10 @@ void restore_rom_lookup(void)
 static uint32_t __attribute__((noinline)) fram_erase_step(uint32_t cur)
 {
     uint32_t *dst = (uint32_t *)&sram_16[cur];
-    dst[0] = 0xffffffffu;
-    dst[1] = 0xffffffffu;
-    dst[2] = 0xffffffffu;
-    dst[3] = 0xffffffffu;
+    dst[0] = 0xffffffff;
+    dst[1] = 0xffffffff;
+    dst[2] = 0xffffffff;
+    dst[3] = 0xffffffff;
     return cur + 8;
 }
 
@@ -325,9 +325,9 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
             addr = pio->rxf[0];
 
             if (addr == 0) {
-                pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x0000u : UART_CTRL_TX_FREE) |
-                              ((uart_get_hw(UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x0000u : UART_CTRL_RX_AVAIL) |
-                              0x00f0u |
+                pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x0000 : UART_CTRL_TX_FREE) |
+                              ((uart_get_hw(UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x0000 : UART_CTRL_RX_AVAIL) |
+                              0x00f0 |
                               (uart64_ctrl_reg & (UART_CTRL_QUIET | UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND));
             } else if (addr & 1) {
                 ctrl_reg = addr >> 16;

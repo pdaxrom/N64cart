@@ -208,7 +208,7 @@ int main(int argc, char *argv[])
             while (err == ROMFS_NOERR) {
                 bool is_dir = entry.entry.attr.names.type == ROMFS_TYPE_DIR;
                 printf("%s%s\t%u\t%02X %02X\n", entry.entry.name, is_dir ? "/" : "",
-                       is_dir ? 0u : entry.entry.size, entry.entry.attr.names.mode, entry.entry.attr.names.type);
+                       is_dir ? 0 : entry.entry.size, entry.entry.attr.names.mode, entry.entry.attr.names.type);
                 err = romfs_list_dir(&entry, false, &dir, true);
             }
             if (err == ROMFS_ERR_NO_FREE_ENTRIES) {

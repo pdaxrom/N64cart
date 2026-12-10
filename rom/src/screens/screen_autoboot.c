@@ -64,7 +64,7 @@ void screen_autoboot_run(void)
 
     while (1) {
         uint32_t elapsed = TICKS_DISTANCE(start_ticks, TICKS_READ());
-        int pct = (total_ticks > 0) ? (int)((uint64_t)elapsed * 100u / total_ticks) : 100;
+        int pct = (total_ticks > 0) ? (int)((uint64_t)elapsed * 100 / total_ticks) : 100;
         if (pct > 100) {
             pct = 100;
         }
@@ -73,8 +73,8 @@ void screen_autoboot_run(void)
                           (uint32_t)(((uint64_t)(total_ticks - elapsed) * delay_ms) / total_ticks) : 0;
         char timer_str[16];
         snprintf(timer_str, sizeof(timer_str), "%lu.%lus",
-                 (unsigned long)(rem_ms / 1000u),
-                 (unsigned long)((rem_ms % 1000u) / 100u));
+                 (unsigned long)(rem_ms / 1000),
+                 (unsigned long)((rem_ms % 1000) / 100));
         win.title_right = timer_str;
 
         display_context_t raw_disp = display_get();

@@ -38,7 +38,7 @@ extern "C" {
 #define ROMFS_TYPE_MISC		(0x1f) /* Miscellaneous type */
 
 #define ROMFS_MB (1024 * 1024) /* One megabyte in bytes */
-#define ROMFS_MODE_MASK ((1U << 3) - 1) /* Mask for mode bits (3 bits) */
+#define ROMFS_MODE_MASK ((1 << 3) - 1) /* Mask for mode bits (3 bits) */
 #define ROMFS_TYPE_SHIFT 3 /* Shift for type bits */
 
 #ifndef SEEK_SET

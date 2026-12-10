@@ -38,7 +38,7 @@ static const uint32_t crc32_table[256] = {
 
 
 uint32_t crc32_calculate (void *buffer, size_t length) {
-   uint32_t crc32 = 0xFFFFFFFFUL;
+   uint32_t crc32 = 0xFFFFFFFF;
 
    uint8_t *byte_pointer = (uint8_t *) (buffer);
 

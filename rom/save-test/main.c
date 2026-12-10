@@ -7,36 +7,36 @@
 #include <time.h>
 #include <libdragon.h>
 
-#define PI_ROM_BASE       0x10000000u
-#define PI_SAVE_BASE      0x08000000u
-#define PI_FRAM_CMD       0x08010000u
+#define PI_ROM_BASE       0x10000000
+#define PI_SAVE_BASE      0x08000000
+#define PI_FRAM_CMD       0x08010000
 
 #define DOM2_LAT (*(volatile uint32_t *)0xa4600024)
 #define DOM2_PWD (*(volatile uint32_t *)0xa4600028)
 #define DOM2_PGS (*(volatile uint32_t *)0xa460002c)
 #define DOM2_RLS (*(volatile uint32_t *)0xa4600030)
 
-#define SRAM_32K_SIZE     32768u
-#define SRAM_96K_SIZE     98304u
-#define SRAM_128K_SIZE    131072u
+#define SRAM_32K_SIZE     32768
+#define SRAM_96K_SIZE     98304
+#define SRAM_128K_SIZE    131072
 
-#define FRAM_SIZE         131072u
-#define FRAM_PAGE_SIZE    128u
+#define FRAM_SIZE         131072
+#define FRAM_PAGE_SIZE    128
 #define FRAM_PAGES        (FRAM_SIZE / FRAM_PAGE_SIZE)
-#define FRAM_SECTOR_PAGES 128u
+#define FRAM_SECTOR_PAGES 128
 #define FRAM_SECTOR_SIZE  (FRAM_SECTOR_PAGES * FRAM_PAGE_SIZE)
 
-#define FRAM_CMD_CHIP_ERASE    0x3c000000u
-#define FRAM_CMD_SECTOR_ERASE  0x4b000000u
-#define FRAM_CMD_EXEC_ERASE    0x78000000u
-#define FRAM_CMD_PROGRAM_PAGE  0xa5000000u
-#define FRAM_CMD_PAGE_PROGRAM  0xb4000000u
-#define FRAM_CMD_STATUS        0xd2000000u
-#define FRAM_CMD_ID            0xe1000000u
-#define FRAM_CMD_READ_ARRAY    0xf0000000u
+#define FRAM_CMD_CHIP_ERASE    0x3c000000
+#define FRAM_CMD_SECTOR_ERASE  0x4b000000
+#define FRAM_CMD_EXEC_ERASE    0x78000000
+#define FRAM_CMD_PROGRAM_PAGE  0xa5000000
+#define FRAM_CMD_PAGE_PROGRAM  0xb4000000
+#define FRAM_CMD_STATUS        0xd2000000
+#define FRAM_CMD_ID            0xe1000000
+#define FRAM_CMD_READ_ARRAY    0xf0000000
 
-#define FRAM_ID_TYPE           0x11118001u
-#define FRAM_ID_MX_C           0x00c2001eu
+#define FRAM_ID_TYPE           0x11118001
+#define FRAM_ID_MX_C           0x00c2001e
 
 static uint8_t tx_buf[SRAM_128K_SIZE] __attribute__((aligned(16)));
 static uint8_t rx_buf[SRAM_128K_SIZE] __attribute__((aligned(16)));
@@ -44,11 +44,11 @@ static uint8_t page_buf[256] __attribute__((aligned(16)));
 
 static uint32_t pattern_word(uint32_t seed, uint32_t index)
 {
-    uint32_t x = (index ^ seed) + 0x9e3779b9u;
+    uint32_t x = (index ^ seed) + 0x9e3779b9;
     x ^= x >> 16;
-    x *= 0x85ebca6bu;
+    x *= 0x85ebca6b;
     x ^= x >> 13;
-    x *= 0xc2b2ae35u;
+    x *= 0xc2b2ae35;
     return x ^ (x >> 16);
 }
 
@@ -117,7 +117,7 @@ static void set_dom2_timings(uint32_t lat, uint32_t pwd, uint32_t pgs, uint32_t 
 
 static void pi_dma_write(uint32_t pi_addr, const void *src, uint32_t len)
 {
-    uint32_t aligned = (len + 15u) & ~15u;
+    uint32_t aligned = (len + 15) & ~15;
     data_cache_hit_writeback(src, aligned);
     dma_write_raw_async(src, pi_addr, len);
     dma_wait();
@@ -125,7 +125,7 @@ static void pi_dma_write(uint32_t pi_addr, const void *src, uint32_t len)
 
 static void pi_dma_read(void *dst, uint32_t pi_addr, uint32_t len)
 {
-    uint32_t aligned = (len + 15u) & ~15u;
+    uint32_t aligned = (len + 15) & ~15;
     memset(dst, 0x5a, aligned);
     data_cache_hit_writeback_invalidate(dst, aligned);
     dma_read_raw_async(dst, pi_addr, len);
@@ -135,7 +135,7 @@ static void pi_dma_read(void *dst, uint32_t pi_addr, uint32_t len)
 static bool check_rom_header_intact(void)
 {
     uint32_t hdr = io_read(PI_ROM_BASE);
-    if (hdr != 0x80371240u) {
+    if (hdr != 0x80371240) {
         printf("  FAIL: ROM header corrupted! Got %08" PRIX32 "\n", hdr);
         return false;
     }
@@ -152,7 +152,7 @@ static void fram_setup_dom2(void)
 static uint8_t fram_read_status(uint32_t addr)
 {
     io_write(PI_FRAM_CMD, FRAM_CMD_STATUS);
-    return (uint8_t)(io_read(addr) & 0xffu);
+    return (uint8_t)(io_read(addr) & 0xff);
 }
 
 static void fram_clear_status(void)
@@ -208,7 +208,7 @@ static bool fram_program_page(uint32_t page, const uint8_t *src, uint8_t *last_s
 {
     io_write(PI_FRAM_CMD, FRAM_CMD_PAGE_PROGRAM);
     pi_dma_write(PI_SAVE_BASE, src, FRAM_PAGE_SIZE);
-    io_write(PI_FRAM_CMD, FRAM_CMD_PROGRAM_PAGE | (page & 0x3ffu));
+    io_write(PI_FRAM_CMD, FRAM_CMD_PROGRAM_PAGE | (page & 0x3ff));
     bool ok = fram_wait_status(0x04, PI_SAVE_BASE, 200, last_status);
     fram_clear_status();
     return ok;
@@ -232,8 +232,8 @@ static const char *describe_initial_state(const uint8_t *buf, uint32_t len, uint
 
 static void test_sram_32k(bool verify_only)
 {
-    const uint32_t magic = 0x53523332u; /* "SR32" */
-    const uint32_t persist_seed = 0x11223344u;
+    const uint32_t magic = 0x53523332; /* "SR32" */
+    const uint32_t persist_seed = 0x11223344;
     uint32_t bad_off = 0, exp_val = 0, act_val = 0;
 
     set_dom2_timings(0x05, 0x0c, 0x0d, 0x02);
@@ -248,10 +248,10 @@ static void test_sram_32k(bool verify_only)
 
     printf("1) Full 32K DMA write/read... ");
     console_render();
-    fill_pattern(tx_buf, SRAM_32K_SIZE, magic, 0xa1b2c3d4u);
+    fill_pattern(tx_buf, SRAM_32K_SIZE, magic, 0xa1b2c3d4);
     pi_dma_write(PI_SAVE_BASE, tx_buf, SRAM_32K_SIZE);
     pi_dma_read(rx_buf, PI_SAVE_BASE, SRAM_32K_SIZE);
-    if (!verify_pattern(rx_buf, SRAM_32K_SIZE, magic, 0xa1b2c3d4u, &bad_off, &exp_val, &act_val)) {
+    if (!verify_pattern(rx_buf, SRAM_32K_SIZE, magic, 0xa1b2c3d4, &bad_off, &exp_val, &act_val)) {
         printf("FAIL @ %05" PRIX32 " exp %08" PRIX32 " got %08" PRIX32 "\n", bad_off, exp_val, act_val);
         return;
     }
@@ -259,13 +259,13 @@ static void test_sram_32k(bool verify_only)
 
     printf("2) Unaligned +2 DMA + CPU IO... ");
     console_render();
-    io_write(PI_SAVE_BASE + 0x100, 0xdeadbeefu);
-    if (io_read(PI_SAVE_BASE + 0x100) != 0xdeadbeefu) {
+    io_write(PI_SAVE_BASE + 0x100, 0xdeadbeef);
+    if (io_read(PI_SAVE_BASE + 0x100) != 0xdeadbeef) {
         printf("FAIL CPU IO\n");
         return;
     }
     for (uint32_t i = 0; i < 64; i++) {
-        page_buf[i] = (uint8_t)(0xc0u ^ i);
+        page_buf[i] = (uint8_t)(0xc0 ^ i);
     }
     pi_dma_write(PI_SAVE_BASE + 0x202, page_buf, 64);
     pi_dma_read(rx_buf, PI_SAVE_BASE + 0x202, 64);
@@ -294,9 +294,9 @@ static void test_sram_32k(bool verify_only)
 
 static void test_sram_96k(bool verify_only)
 {
-    static const uint32_t bank_addrs[3] = { 0x08000000u, 0x08040000u, 0x08080000u };
-    static const uint32_t bank_seeds[3] = { 0x31000001u, 0x32000002u, 0x33000003u };
-    const uint32_t magic = 0x53523936u; /* "SR96" */
+    static const uint32_t bank_addrs[3] = { 0x08000000, 0x08040000, 0x08080000 };
+    static const uint32_t bank_seeds[3] = { 0x31000001, 0x32000002, 0x33000003 };
+    const uint32_t magic = 0x53523936; /* "SR96" */
     uint32_t bad_off = 0, exp_val = 0, act_val = 0;
 
     set_dom2_timings(0x05, 0x0c, 0x0d, 0x02);
@@ -314,12 +314,12 @@ static void test_sram_96k(bool verify_only)
     printf("1) Write/verify 3x32K banks... ");
     console_render();
     for (int b = 0; b < 3; b++) {
-        fill_pattern(tx_buf, SRAM_32K_SIZE, magic, bank_seeds[b] ^ 0x55555555u);
+        fill_pattern(tx_buf, SRAM_32K_SIZE, magic, bank_seeds[b] ^ 0x55555555);
         pi_dma_write(bank_addrs[b], tx_buf, SRAM_32K_SIZE);
     }
     for (int b = 0; b < 3; b++) {
         pi_dma_read(rx_buf, bank_addrs[b], SRAM_32K_SIZE);
-        if (!verify_pattern(rx_buf, SRAM_32K_SIZE, magic, bank_seeds[b] ^ 0x55555555u, &bad_off, &exp_val, &act_val)) {
+        if (!verify_pattern(rx_buf, SRAM_32K_SIZE, magic, bank_seeds[b] ^ 0x55555555, &bad_off, &exp_val, &act_val)) {
             printf("FAIL B%d @ %05" PRIX32 "\n", b, bad_off);
             return;
         }
@@ -330,14 +330,14 @@ static void test_sram_96k(bool verify_only)
     console_render();
     memset(page_buf, 0xaa, 256);
     /* Cross end of bank 1 (32K) - must wrap inside bank 1, not touch bank 2 */
-    pi_dma_write(0x08047f80u, page_buf, 256);
+    pi_dma_write(0x08047f80, page_buf, 256);
     pi_dma_read(rx_buf, bank_addrs[2], 256);
-    if (!verify_pattern(rx_buf, 256, magic, bank_seeds[2] ^ 0x55555555u, &bad_off, &exp_val, &act_val)) {
+    if (!verify_pattern(rx_buf, 256, magic, bank_seeds[2] ^ 0x55555555, &bad_off, &exp_val, &act_val)) {
         printf("FAIL: Bank 1 overflowed into Bank 2!\n");
         return;
     }
     /* Cross end of bank 3 (128K) - must not corrupt pi_rom_lookup */
-    pi_dma_write(0x080c7f80u, page_buf, 256);
+    pi_dma_write(0x080c7f80, page_buf, 256);
     if (!check_rom_header_intact()) {
         return;
     }
@@ -363,8 +363,8 @@ static void test_sram_96k(bool verify_only)
 
 static void test_sram_128k(bool verify_only)
 {
-    const uint32_t magic = 0x5352314du; /* "SR1M" */
-    const uint32_t persist_seed = 0x88776655u;
+    const uint32_t magic = 0x5352314d; /* "SR1M" */
+    const uint32_t persist_seed = 0x88776655;
     uint32_t bad_off = 0, exp_val = 0, act_val = 0;
 
     set_dom2_timings(0x05, 0x0c, 0x0d, 0x02);
@@ -379,10 +379,10 @@ static void test_sram_128k(bool verify_only)
 
     printf("1) Full 128K DMA write/read... ");
     console_render();
-    fill_pattern(tx_buf, SRAM_128K_SIZE, magic, 0x44332211u);
+    fill_pattern(tx_buf, SRAM_128K_SIZE, magic, 0x44332211);
     pi_dma_write(PI_SAVE_BASE, tx_buf, SRAM_128K_SIZE);
     pi_dma_read(rx_buf, PI_SAVE_BASE, SRAM_128K_SIZE);
-    if (!verify_pattern(rx_buf, SRAM_128K_SIZE, magic, 0x44332211u, &bad_off, &exp_val, &act_val)) {
+    if (!verify_pattern(rx_buf, SRAM_128K_SIZE, magic, 0x44332211, &bad_off, &exp_val, &act_val)) {
         printf("FAIL @ %05" PRIX32 " exp %08" PRIX32 " got %08" PRIX32 "\n", bad_off, exp_val, act_val);
         return;
     }
@@ -391,7 +391,7 @@ static void test_sram_128k(bool verify_only)
     printf("2) 128K boundary wrap + ROM guard... ");
     console_render();
     memset(page_buf, 0xee, 256);
-    pi_dma_write(0x0801ff80u, page_buf, 256);
+    pi_dma_write(0x0801ff80, page_buf, 256);
     if (!check_rom_header_intact()) {
         return;
     }
@@ -419,8 +419,8 @@ static void test_sram_128k(bool verify_only)
 
 static void test_flashram(bool verify_only)
 {
-    const uint32_t magic = 0x4652414du; /* "FRAM" */
-    const uint32_t persist_seed = 0xf1a54321u;
+    const uint32_t magic = 0x4652414d; /* "FRAM" */
+    const uint32_t persist_seed = 0xf1a54321;
     uint32_t id0_dma = 0, id1_dma = 0, id0_cpu = 0, id1_cpu = 0;
     uint32_t bad_off = 0, exp_val = 0, act_val = 0;
     uint8_t st = 0, act_byte = 0;
@@ -476,7 +476,7 @@ static void test_flashram(bool verify_only)
 
     printf("3) Program + verify all 1024 pages... ");
     console_render();
-    fill_pattern(tx_buf, FRAM_SIZE, magic, 0x2468ace0u);
+    fill_pattern(tx_buf, FRAM_SIZE, magic, 0x2468ace0);
     for (uint32_t p = 0; p < FRAM_PAGES; p++) {
         if (!fram_program_page(p, tx_buf + p * FRAM_PAGE_SIZE, &st)) {
             printf("FAIL prog p%" PRIu32 " st=%02X\n", p, st);
@@ -484,7 +484,7 @@ static void test_flashram(bool verify_only)
         }
     }
     fram_read_pages(rx_buf, 0, FRAM_PAGES);
-    if (!verify_pattern(rx_buf, FRAM_SIZE, magic, 0x2468ace0u, &bad_off, &exp_val, &act_val)) {
+    if (!verify_pattern(rx_buf, FRAM_SIZE, magic, 0x2468ace0, &bad_off, &exp_val, &act_val)) {
         printf("FAIL @ %05" PRIX32 " exp %08" PRIX32 " got %08" PRIX32 "\n", bad_off, exp_val, act_val);
         return;
     }
@@ -493,7 +493,7 @@ static void test_flashram(bool verify_only)
     printf("4) SECTOR_ERASE 16K (sector 3)... ");
     console_render();
     /* Pass unaligned page inside sector 3 (384 + 17 = 401) to test 0x380 alignment */
-    io_write(PI_FRAM_CMD, FRAM_CMD_SECTOR_ERASE | 401u);
+    io_write(PI_FRAM_CMD, FRAM_CMD_SECTOR_ERASE | 401);
     io_write(PI_FRAM_CMD, FRAM_CMD_EXEC_ERASE);
     /* Also verify status read via 0x08010000 */
     if (!fram_wait_status(0x08, PI_FRAM_CMD, 500, &st)) {
@@ -567,10 +567,10 @@ static void test_flashram(bool verify_only)
 
 static void test_eeprom(bool is_16k, bool verify_only)
 {
-    const uint32_t size = is_16k ? 2048u : 512u;
+    const uint32_t size = is_16k ? 2048 : 512;
     const uint32_t blocks = size / EEPROM_BLOCK_SIZE;
-    const uint32_t magic = is_16k ? 0x45453136u : 0x4545344bu; /* "EE16" / "EE4K" */
-    const uint32_t persist_seed = is_16k ? 0x16161616u : 0x04040404u;
+    const uint32_t magic = is_16k ? 0x45453136 : 0x4545344b; /* "EE16" / "EE4K" */
+    const uint32_t persist_seed = is_16k ? 0x16161616 : 0x04040404;
     const eeprom_type_t expected_type = is_16k ? EEPROM_16K : EEPROM_4K;
     uint32_t bad_off = 0, exp_val = 0, act_val = 0;
 
@@ -597,7 +597,7 @@ static void test_eeprom(bool is_16k, bool verify_only)
 
     printf("2) Write/read all %u blocks... ", (unsigned)blocks);
     console_render();
-    fill_pattern(tx_buf, size, magic, 0x99887766u);
+    fill_pattern(tx_buf, size, magic, 0x99887766);
     for (uint32_t b = 0; b < blocks; b++) {
         eeprom_write((uint8_t)b, tx_buf + b * EEPROM_BLOCK_SIZE);
     }
@@ -605,7 +605,7 @@ static void test_eeprom(bool is_16k, bool verify_only)
     for (uint32_t b = 0; b < blocks; b++) {
         eeprom_read((uint8_t)b, rx_buf + b * EEPROM_BLOCK_SIZE);
     }
-    if (!verify_pattern(rx_buf, size, magic, 0x99887766u, &bad_off, &exp_val, &act_val)) {
+    if (!verify_pattern(rx_buf, size, magic, 0x99887766, &bad_off, &exp_val, &act_val)) {
         printf("FAIL @ %04" PRIX32 " exp %08" PRIX32 " got %08" PRIX32 "\n", bad_off, exp_val, act_val);
         return;
     }
@@ -690,7 +690,7 @@ static void test_rtc(bool verify_only)
 
     /* Restore original clock before reporting */
     uint32_t elapsed_ms = (uint32_t)TICKS_TO_MS(get_ticks() - t_start);
-    tv.tv_sec = orig + (time_t)((elapsed_ms + 500u) / 1000u);
+    tv.tv_sec = orig + (time_t)((elapsed_ms + 500) / 1000);
     tv.tv_usec = 0;
     (void)settimeofday(&tv, NULL);
 

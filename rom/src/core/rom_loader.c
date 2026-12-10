@@ -23,7 +23,7 @@
 #include "core/usb_mgr.h"
 
 #define N64CART_RMRAM_FLAGS_OFF       128
-#define N64CART_SKIP_AUTOBOOT_MAGIC   0x4E4F4142u /* "NOAB" */
+#define N64CART_SKIP_AUTOBOOT_MAGIC   0x4E4F4142 /* "NOAB" */
 
 static uint8_t __attribute__((aligned(16))) save_data[131072];
 

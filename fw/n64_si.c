@@ -10,12 +10,12 @@
 #include "n64_pi.h"
 #include "n64_rtc.h"
 
+#ifndef N64CART_RP2040_PICO
 static int si_pulse_counter;
 static int si_out_pulses;
 static unsigned char si_data_bits[360];
 static unsigned char si_data_byte[16];
 
-#ifndef N64CART_RP2040_PICO
 void isr_io_bank0(void)
 {
 #if PICO_SDK_VERSION_MAJOR == 2

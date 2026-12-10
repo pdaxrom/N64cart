@@ -14,11 +14,11 @@
 
 #define UART_ID     uart0
 
-#define UART_CTRL_RX_AVAIL        0x0001u
-#define UART_CTRL_TX_FREE         0x0002u
-#define UART_CTRL_QUIET           0x0100u
-#define UART_CTRL_IRQ_EN          0x0200u
-#define UART_CTRL_IRQ_PEND        0x8000u
+#define UART_CTRL_RX_AVAIL        0x0001
+#define UART_CTRL_TX_FREE         0x0002
+#define UART_CTRL_QUIET           0x0100
+#define UART_CTRL_IRQ_EN          0x0200
+#define UART_CTRL_IRQ_PEND        0x8000
 
 #define SRAM_256KBIT_SIZE         0x00008000
 #define SRAM_768KBIT_SIZE         0x00018000

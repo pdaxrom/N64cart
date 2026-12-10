@@ -59,8 +59,8 @@ Data Line, Bidir (DIO):  CIC Pin 15
 #define CONFIG_CIC_AUTO_REGION (1)
 #endif
 
-#define CIC_NV_MAGIC            0x43494331u /* "CIC1" */
-#define CIC_MISMATCH_TIMEOUT_US 800000ull   /* 800 ms of DCLK silence without PI/Compare auth */
+#define CIC_NV_MAGIC            0x43494331 /* "CIC1" */
+#define CIC_MISMATCH_TIMEOUT_US 800000ull  /* 800 ms of DCLK silence without PI/Compare auth */
 
 typedef struct {
     uint32_t magic;
@@ -81,7 +81,7 @@ static void cic_set_mismatch_led(bool on)
 {
 #if defined(PICO_DEFAULT_LED_PIN)
 #if defined(PICO_LED_WS2812) && (PICO_LED_WS2812 == 1)
-    set_rgb_led(on ? 0x401800u : 0u);
+    set_rgb_led(on ? 0x401800 : 0);
 #else
     gpio_put(PICO_DEFAULT_LED_PIN, on ? 1 : 0);
 #endif
@@ -97,7 +97,7 @@ void cic_init(void)
 
 #if CONFIG_CIC_AUTO_REGION
     uint32_t fw_size = (uint32_t)((uintptr_t)&__flash_binary_end - XIP_BASE);
-    uint32_t fw_end = (fw_size + ROMFS_FLASH_SECTOR - 1u) & ~(uint32_t)(ROMFS_FLASH_SECTOR - 1u);
+    uint32_t fw_end = (fw_size + ROMFS_FLASH_SECTOR - 1) & ~(uint32_t)(ROMFS_FLASH_SECTOR - 1);
     uint32_t romfs_start = get_romfs_start_offset();
 
     if (romfs_start >= fw_end + ROMFS_FLASH_SECTOR) {
@@ -107,7 +107,7 @@ void cic_init(void)
         cic_nv_cfg_t nv;
         memset(&nv, 0, sizeof(nv));
         flash_read(cic_nv_offset, (uint8_t *)&nv, sizeof(nv));
-        if (nv.magic == CIC_NV_MAGIC && nv.region <= 1u && nv.region_inv == ~nv.region) {
+        if (nv.magic == CIC_NV_MAGIC && nv.region <= 1 && nv.region_inv == ~nv.region) {
             cic_region_pal = (uint8_t)nv.region;
 #ifdef DEBUG_INFO
             cart_printf("CIC region: %s (saved @ 0x%06lX)\n",
@@ -143,8 +143,8 @@ static void cic_save_region(uint8_t is_pal)
     memset(page, 0xff, sizeof(page));
     cic_nv_cfg_t nv = {
         .magic = CIC_NV_MAGIC,
-        .region = is_pal ? 1u : 0u,
-        .region_inv = ~(is_pal ? 1u : 0u),
+        .region = is_pal ? 1 : 0,
+        .region_inv = ~(uint32_t)(is_pal ? 1 : 0),
     };
     memcpy(page, &nv, sizeof(nv));
 
@@ -270,7 +270,7 @@ static bool check_running(void)
     if (!cic_authenticated) {
         if (n64_pi_rom_seen()) {
             cic_authenticated = true;
-        } else if (cic_dclk_edges >= 2u &&
+        } else if (cic_dclk_edges >= 2 &&
                    (cart_time_us_64() - cic_last_dclk_us) >= CIC_MISMATCH_TIMEOUT_US) {
             cic_region_mismatch = true;
             return false;
@@ -715,7 +715,7 @@ static void cic_run(void)
             CompareMode(isPal);
             if (!cic_region_mismatch && check_running()) {
                 compare_count++;
-                if (compare_count >= 2u) {
+                if (compare_count >= 2) {
                     cic_authenticated = true;
                 }
             }

@@ -38,18 +38,18 @@ void init_rgb_led(void)
     gpio_set_function(PICO_DEFAULT_LED_PIN, GPIO_FUNC_PWM);
     int led_pwm_slice_num = pwm_gpio_to_slice_num(PICO_DEFAULT_LED_PIN);
 
-    uint32_t clk_khz = clock_get_hz(clk_sys) / 1000u;
-    const uint32_t pwm_wrap = 71u;
+    uint32_t clk_khz = clock_get_hz(clk_sys) / 1000;
+    const uint32_t pwm_wrap = 71;
     /* 8.4 fixed-point clkdiv = round((clk * 16) / (800000 * pwm_wrap)) */
-    const uint32_t target_khz = 800u * pwm_wrap;
-    uint32_t div16 = (clk_khz * 16u + (target_khz / 2u)) / target_khz;
+    const uint32_t target_khz = 800 * pwm_wrap;
+    uint32_t div16 = (clk_khz * 16 + (target_khz / 2)) / target_khz;
 
     pwm_config config = pwm_get_default_config();
-    pwm_config_set_clkdiv_int_frac(&config, (uint8_t)(div16 >> 4), (uint8_t)(div16 & 0x0fu));
+    pwm_config_set_clkdiv_int_frac(&config, (uint8_t)(div16 >> 4), (uint8_t)(div16 & 0x0f));
     pwm_config_set_wrap(&config, pwm_wrap);
     pwm_init(led_pwm_slice_num, &config, true);
 
-    T0 = pwm_wrap * 33u / 100u;
+    T0 = pwm_wrap * 33 / 100;
     T1 = pwm_wrap - T0;
 
     rgb2pwm(0x000000);

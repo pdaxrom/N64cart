@@ -19,7 +19,7 @@
 
 static uint32_t with_alpha(uint32_t rgba, uint8_t alpha)
 {
-    return (rgba & 0xffffff00u) | (uint32_t)alpha;
+    return (rgba & 0xffffff00) | (uint32_t)alpha;
 }
 
 static void get_window_alphas(uint8_t *body_alpha, uint8_t *bar_alpha)
@@ -31,8 +31,8 @@ static void get_window_alphas(uint8_t *body_alpha, uint8_t *bar_alpha)
     } else if (opacity >= 90) {
         *bar_alpha = 255;
     } else {
-        uint16_t boosted = (uint16_t)(*body_alpha) + 38u;
-        *bar_alpha = boosted > 255u ? 255u : (uint8_t)boosted;
+        uint16_t boosted = (uint16_t)(*body_alpha) + 38;
+        *bar_alpha = boosted > 255 ? 255 : (uint8_t)boosted;
     }
 }
 
@@ -100,7 +100,7 @@ void ui_window_draw_root(display_context_t disp, const ui_window_t *win)
     ui_draw_bg_around_and_blend(disp, win->x, win->y, win->w, win->h,
                                 with_alpha(UI_COL_WIN_BG, body_alpha));
 
-    if (body_alpha > 0u) {
+    if (body_alpha > 0) {
         ui_draw_box(disp, win->x + win->w, win->y + 2, 2, win->h, UI_COL_WIN_SHADOW);
         ui_draw_box(disp, win->x + 2, win->y + win->h, win->w - 2, 2, UI_COL_WIN_SHADOW);
     }

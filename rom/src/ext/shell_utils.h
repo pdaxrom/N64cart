@@ -14,7 +14,7 @@ typedef struct {
     uint32_t mem_size_6105;
 } os_info_t;
 
-#define OS_INFO_BASE                (0x80000300UL)
+#define OS_INFO_BASE                (0x80000300)
 #define OS_INFO                     ((os_info_t *) OS_INFO_BASE)
 
 /** @brief The Console was powered on using the power switch. */

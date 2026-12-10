@@ -13,13 +13,13 @@
 #include "hardware/structs/pads_qspi.h"
 
 #if defined(DISABLE_FLASH_ADDR_32) && (DISABLE_FLASH_ADDR_32 == 1)
-#define ADDR_L (8u)
+#define ADDR_L (8)
 #define SECTOR_ERASE (0x20)
 #define SECTOR_WRITE (0x02)
 #define BYTE_READ (0x0b)
 #define CMD_ADDR_LEN (4)
 #else
-#define ADDR_L (10u)
+#define ADDR_L (10)
 #define SECTOR_ERASE (0x21)
 #define SECTOR_WRITE (0x12)
 #define BYTE_READ (0x0c)
@@ -265,7 +265,7 @@ void flash_quad_cont_read_mode(void)
     ssi_hw->ctrlr1 = 0;
 
     ssi_hw->spi_ctrlr0 = (ADDR_L << SSI_SPI_CTRLR0_ADDR_L_LSB) |   /* (Address + mode bits) / 4 */
-                         (4u << SSI_SPI_CTRLR0_WAIT_CYCLES_LSB) |        /* Hi-Z dummy clocks following address + mode */
+                         (4 << SSI_SPI_CTRLR0_WAIT_CYCLES_LSB) |        /* Hi-Z dummy clocks following address + mode */
                          (SSI_SPI_CTRLR0_INST_L_VALUE_8B << SSI_SPI_CTRLR0_INST_L_LSB) | /* 8-bit instruction */
                          (SSI_SPI_CTRLR0_TRANS_TYPE_VALUE_1C2A   /* Send Command in serial mode then address in Quad I/O mode */
                           << SSI_SPI_CTRLR0_TRANS_TYPE_LSB);
@@ -294,7 +294,7 @@ void flash_quad_cont_read_mode(void)
     ssi_hw->spi_ctrlr0 = (MODE_CONTINUOS_READ << SSI_SPI_CTRLR0_XIP_CMD_LSB)
                          | /* Mode bits to keep flash in continuous read mode */
                          (ADDR_L << SSI_SPI_CTRLR0_ADDR_L_LSB) |    /* (Address + mode bits) / 4 */
-                         (4u << SSI_SPI_CTRLR0_WAIT_CYCLES_LSB) |        /* Hi-Z dummy clocks following address + mode */
+                         (4 << SSI_SPI_CTRLR0_WAIT_CYCLES_LSB) |        /* Hi-Z dummy clocks following address + mode */
                          (SSI_SPI_CTRLR0_INST_L_VALUE_NONE << SSI_SPI_CTRLR0_INST_L_LSB)
                          |       /* Do not send a command, instead send XIP_CMD as mode bits after address */
                          (SSI_SPI_CTRLR0_TRANS_TYPE_VALUE_2C2A   /* Send Address in Quad I/O mode (and Command but that is zero bits long) */
@@ -310,12 +310,12 @@ void flash_quad_read(uint32_t addr, uint8_t * buffer, uint32_t len)
     uint32_t cur_ndf = FLASH_QUAD_BURST_WORDS - 1;
 
     while (len > 0) {
-        uint32_t words = (len + 1u) >> 1;
+        uint32_t words = (len + 1) >> 1;
         if (words > FLASH_QUAD_BURST_WORDS) {
             words = FLASH_QUAD_BURST_WORDS;
         }
 
-        flash_quad_burst_start(addr, words - 1u, &cur_ndf);
+        flash_quad_burst_start(addr, words - 1, &cur_ndf);
         for (uint32_t i = 0; i < words; i++) {
             uint16_t w = flash_quad_burst_get16();
             if (len > 0) {
@@ -323,7 +323,7 @@ void flash_quad_read(uint32_t addr, uint8_t * buffer, uint32_t len)
                 len--;
             }
             if (len > 0) {
-                *buffer++ = (uint8_t)(w & 0xffu);
+                *buffer++ = (uint8_t)(w & 0xff);
                 len--;
             }
         }

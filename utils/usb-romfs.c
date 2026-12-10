@@ -364,34 +364,34 @@ static uint32_t host_local_epoch(void)
     int32_t y2 = y - (m <= 2 ? 1 : 0);
     int32_t era = (y2 >= 0 ? y2 : y2 - 399) / 400;
     uint32_t yoe = (uint32_t)(y2 - era * 400);
-    uint32_t doy = (153u * (uint32_t)(m + (m > 2 ? -3 : 9)) + 2u) / 5u + (uint32_t)d - 1u;
-    uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    uint32_t doy = (153 * (uint32_t)(m + (m > 2 ? -3 : 9)) + 2) / 5 + (uint32_t)d - 1;
+    uint32_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     int32_t days = era * 146097 + (int32_t)doe - 719468;
     if (days < 0) {
         days = 0;
     }
-    return (uint32_t)days * 86400u + (uint32_t)lt->tm_hour * 3600u + (uint32_t)lt->tm_min * 60u + (uint32_t)lt->tm_sec;
+    return (uint32_t)days * 86400 + (uint32_t)lt->tm_hour * 3600 + (uint32_t)lt->tm_min * 60 + (uint32_t)lt->tm_sec;
 }
 
 static void format_local_epoch(uint32_t epoch, char *buf, size_t bufsize)
 {
-    uint32_t days = epoch / 86400u;
-    uint32_t rem = epoch - days * 86400u;
-    uint32_t hour = rem / 3600u;
-    rem -= hour * 3600u;
-    uint32_t min = rem / 60u;
-    uint32_t sec = rem - min * 60u;
+    uint32_t days = epoch / 86400;
+    uint32_t rem = epoch - days * 86400;
+    uint32_t hour = rem / 3600;
+    rem -= hour * 3600;
+    uint32_t min = rem / 60;
+    uint32_t sec = rem - min * 60;
 
     int32_t z = (int32_t)days + 719468;
     int32_t era = (z >= 0 ? z : z - 146096) / 146097;
     uint32_t doe = (uint32_t)(z - era * 146097);
-    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
     int32_t y = (int32_t)yoe + era * 400;
-    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
-    uint32_t mp = (5u * doy + 2u) / 153u;
-    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
-    uint32_t m = mp + (mp < 10u ? 3u : (uint32_t)-9);
-    if (m <= 2u) {
+    uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    uint32_t mp = (5 * doy + 2) / 153;
+    uint32_t d = doy - (153 * mp + 2) / 5 + 1;
+    uint32_t m = mp + (mp < 10 ? 3 : (uint32_t)-9);
+    if (m <= 2) {
         y++;
     }
 
@@ -597,7 +597,7 @@ int main(int argc, char *argv[])
                                 printf("%02X %03X %10u %s%s\n",
                                        file.entry.attr.names.mode,
                                        file.entry.attr.names.type,
-                                       is_dir ? 0u : file.entry.size,
+                                       is_dir ? 0 : file.entry.size,
                                        file.entry.name,
                                        is_dir ? "/" : "");
                             }

@@ -29,9 +29,9 @@
  *   Timer      : raw 64-bit microsecond hardware counter (no alarm pool / timer IRQ)
  */
 
-#define CART_DMA_RGB_LED        0u
-#define CART_SPINLOCK_N64_INT   24u
-#define CART_SPINLOCK_N64_RTC   25u
+#define CART_DMA_RGB_LED        0
+#define CART_SPINLOCK_N64_INT   24
+#define CART_SPINLOCK_N64_RTC   25
 
 static inline uint32_t cart_spin_lock(uint32_t lock_num)
 {
@@ -47,7 +47,7 @@ static inline uint32_t cart_spin_lock(uint32_t lock_num)
 static inline void cart_spin_unlock(uint32_t lock_num, uint32_t save)
 {
     __asm__ volatile("dmb" ::: "memory");
-    sio_hw->spinlock[lock_num] = 1u;
+    sio_hw->spinlock[lock_num] = 1;
     __asm__ volatile("msr primask, %0" :: "r"(save) : "memory");
 }
 

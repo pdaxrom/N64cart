@@ -174,9 +174,9 @@ static void show_file_info(const file_entry_t *e)
             lines[count++] = line_extra3;
         }
     } else if (e->kind == FILE_KIND_MPK) {
-        if (e->size >= 32768u && (e->size % 32768u) == 0) {
-            unsigned banks = (unsigned)(e->size / 32768u);
-            snprintf(line_extra1, sizeof(line_extra1), "Banks: %u (%u KB)", banks, banks * 32u);
+        if (e->size >= 32768 && (e->size % 32768) == 0) {
+            unsigned banks = (unsigned)(e->size / 32768);
+            snprintf(line_extra1, sizeof(line_extra1), "Banks: %u (%u KB)", banks, banks * 32);
         } else {
             snprintf(line_extra1, sizeof(line_extra1), "Banks: Invalid size");
         }

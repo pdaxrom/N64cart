@@ -7,9 +7,9 @@
 
 #include "pattern.h"
 
-#define PI_DATA_BASE (0x10000000u + PI_DATA_OFFSET)
-#define SECTOR_SIZE 4096u
-#define DMA_BUF_SIZE (256u * 1024u)
+#define PI_DATA_BASE (0x10000000 + PI_DATA_OFFSET)
+#define SECTOR_SIZE 4096
+#define DMA_BUF_SIZE (256 * 1024)
 #define DOM1_LAT (*(volatile uint32_t *)0xa4600014)
 #define DOM1_PWD (*(volatile uint32_t *)0xa4600018)
 #define DOM1_PGS (*(volatile uint32_t *)0xa460001c)
@@ -17,7 +17,7 @@
 
 static uint16_t dma_buffer[DMA_BUF_SIZE / 2] __attribute__((aligned(16)));
 static uint64_t started, verified_bytes, next_update;
-static uint32_t passes, min_stable_pwd, rng = 0x53c64ea1u;
+static uint32_t passes, min_stable_pwd, rng = 0x53c64ea1;
 static const char *current_phase = "Init";
 
 static void show_status(const char *status)
@@ -100,7 +100,7 @@ static void check_cpu(uint32_t offset, unsigned reads, const char *phase)
 static bool check_dma(uint32_t offset, uint32_t length, const char *phase,
                       bool halt_on_fail)
 {
-    uint32_t aligned_len = (length + 15u) & ~15u;
+    uint32_t aligned_len = (length + 15) & ~15;
 
     /* Poison buffer and flush/invalidate cache before DMA so unwritten or
        stale cache lines cannot mask a PI transfer error. */
@@ -174,9 +174,9 @@ static void run_dma_bulk_phase(uint32_t pgs, const char *phase)
     }
 
     /* Unaligned +2 bulk pass across 64K blocks. */
-    for (uint32_t offset = 0; offset < PI_DATA_SIZE; offset += 65536u) {
+    for (uint32_t offset = 0; offset < PI_DATA_SIZE; offset += 65536) {
         maybe_render();
-        check_dma(offset + 2, 65532u, phase, true);
+        check_dma(offset + 2, 65532, phase, true);
     }
 }
 
@@ -234,7 +234,7 @@ static void run_cpu_phase(void)
 
     /* Random 32-bit reads across the full 6 MiB payload. */
     for (unsigned i = 0; i < 4096; i++) {
-        if ((i & 255u) == 0) {
+        if ((i & 255) == 0) {
             maybe_render();
         }
         check_cpu(random_word_offset(), 1, "CPU random / 32-bit compare");

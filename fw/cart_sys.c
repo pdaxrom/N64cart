@@ -138,24 +138,24 @@ static void cart_vprintf(const char *fmt, va_list ap)
                 if (width > 0) {
                     width--;
                 }
-                uv = (uint32_t)(-(v + 1)) + 1u;
+                uv = (uint32_t)(-(v + 1)) + 1;
             } else {
                 uv = (uint32_t)v;
             }
-            cart_print_uint(uv, 10u, false, width, pad);
+            cart_print_uint(uv, 10, false, width, pad);
             break;
         }
         case 'u':
-            cart_print_uint(va_arg(ap, uint32_t), 10u, false, width, pad);
+            cart_print_uint(va_arg(ap, uint32_t), 10, false, width, pad);
             break;
         case 'x':
-            cart_print_uint(va_arg(ap, uint32_t), 16u, false, width, pad);
+            cart_print_uint(va_arg(ap, uint32_t), 16, false, width, pad);
             break;
         case 'X':
-            cart_print_uint(va_arg(ap, uint32_t), 16u, true, width, pad);
+            cart_print_uint(va_arg(ap, uint32_t), 16, true, width, pad);
             break;
         case 'p':
-            cart_print_uint((uintptr_t)va_arg(ap, void *), 16u, false, 8, '0');
+            cart_print_uint((uintptr_t)va_arg(ap, void *), 16, false, 8, '0');
             break;
         default:
             cart_uart_write_raw('%');

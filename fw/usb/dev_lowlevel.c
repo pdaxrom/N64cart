@@ -281,7 +281,7 @@ void usb_start_transfer(struct usb_endpoint_configuration *ep, uint8_t *buf, uin
     }
     // Set pid and flip for next transfer
     val |= ep->next_pid ? USB_BUF_CTRL_DATA1_PID : USB_BUF_CTRL_DATA0_PID;
-    ep->next_pid ^= 1u;
+    ep->next_pid ^= 1;
 
     *ep->buffer_control = val;
 }
@@ -470,7 +470,7 @@ void usb_handle_setup_packet(void)
 #endif
 
     // Reset PID to 1 for EP0 IN
-    usb_get_endpoint_configuration(EP0_IN_ADDR)->next_pid = 1u;
+    usb_get_endpoint_configuration(EP0_IN_ADDR)->next_pid = 1;
 
     if (req_direction == USB_DIR_OUT) {
         if (req == USB_REQUEST_SET_ADDRESS) {
@@ -573,16 +573,16 @@ static void usb_handle_buff_status()
     uint32_t buffers = usb_hw->buf_status;
     uint32_t remaining_buffers = buffers;
 
-    uint bit = 1u;
+    uint bit = 1;
     for (uint i = 0; remaining_buffers && i < USB_NUM_ENDPOINTS * 2; i++) {
         if (remaining_buffers & bit) {
             // clear this in advance
             usb_hw_clear->buf_status = bit;
             // IN transfer for even i, OUT transfer for odd i
-            usb_handle_buff_done(i >> 1u, !(i & 1u));
+            usb_handle_buff_done(i >> 1, !(i & 1));
             remaining_buffers &= ~bit;
         }
-        bit <<= 1u;
+        bit <<= 1;
     }
 }
 

@@ -28,8 +28,8 @@
 #include "ui/ui_theme.h"
 #include "ui/ui_window.h"
 
-#define CPAK_BANK_SIZE     32768u
-#define CPAK_CHUNK_SIZE    1024u
+#define CPAK_BANK_SIZE     32768
+#define CPAK_CHUNK_SIZE    1024
 #define CPAK_MAX_BANKS     16
 #define CPAK_ROW_H         16
 #define CPAK_MOUNT_PREFIX  "cpak:/"
@@ -270,7 +270,7 @@ static void cpak_backup_to_flash(cpak_state_t *st)
         }
     }
 
-    if (romfs_mgr_free_bytes() < total_bytes + 4096u) {
+    if (romfs_mgr_free_bytes() < total_bytes + 4096) {
         ui_msgbox_error("Backup Failed", "Not enough free flash space!", NULL);
         return;
     }
@@ -324,8 +324,8 @@ static void cpak_backup_to_flash(cpak_state_t *st)
         size_t off = 0;
         while (off < CPAK_BANK_SIZE) {
             size_t chunk = CPAK_BANK_SIZE - off;
-            if (chunk > 4096u) {
-                chunk = 4096u;
+            if (chunk > 4096) {
+                chunk = 4096;
             }
             if (fwrite(buf + off, 1, chunk, fp) != chunk) {
                 ok = false;
@@ -356,7 +356,7 @@ static void cpak_backup_to_flash(cpak_state_t *st)
     romfs_mgr_refresh();
     char size_info[48];
     snprintf(size_info, sizeof(size_info), "Saved %lu KB (%d bank%s)",
-             (unsigned long)(total_bytes / 1024u), banks, banks == 1 ? "" : "s");
+             (unsigned long)(total_bytes / 1024), banks, banks == 1 ? "" : "s");
     ui_msgbox_info("Backup Complete", api_path, size_info);
 }
 

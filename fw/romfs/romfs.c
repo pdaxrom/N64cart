@@ -58,10 +58,10 @@ static uint32_t romfs_garbage_collect(bool *freed);
 #define ROMFS_DIR_FILTER_ANY 0xff
 #define ROMFS_LIST_INCLUDE_FILES 0x01
 #define ROMFS_LIST_INCLUDE_DIRS 0x02
-#define ROMFS_BUFFER_NONE 0xffffffffu
+#define ROMFS_BUFFER_NONE 0xffffffff
 
 static uint16_t romfs_dir_entry_index[ROMFS_MAX_DIRS];
-static uint16_t romfs_dir_used_mask = (1u << ROMFS_ROOT_DIR_ID);
+static uint16_t romfs_dir_used_mask = (1 << ROMFS_ROOT_DIR_ID);
 static uint32_t romfs_dir_generation[ROMFS_MAX_DIRS];
 static romfs_file *romfs_open_files;
 
@@ -171,7 +171,7 @@ static void romfs_dir_index_reset(void)
         romfs_dir_entry_index[i] = ROMFS_INVALID_ENTRY_ID;
         romfs_dir_generation[i]++;
     }
-    romfs_dir_used_mask = (1u << ROMFS_ROOT_DIR_ID);
+    romfs_dir_used_mask = (1 << ROMFS_ROOT_DIR_ID);
 }
 
 static void romfs_dir_index_rebuild(void)
@@ -194,7 +194,7 @@ static void romfs_dir_index_rebuild(void)
             uint8_t id = copy.attr.names.current;
             if (id < ROMFS_MAX_DIRS) {
                 romfs_dir_entry_index[id] = i;
-                romfs_dir_used_mask |= (1u << id);
+                romfs_dir_used_mask |= (1 << id);
             }
         }
     }
@@ -203,8 +203,8 @@ static void romfs_dir_index_rebuild(void)
 static int romfs_dir_alloc_id(void)
 {
     for (int i = 1; i < ROMFS_MAX_DIRS; i++) {
-        if ((romfs_dir_used_mask & (1u << i)) == 0) {
-            romfs_dir_used_mask |= (1u << i);
+        if ((romfs_dir_used_mask & (1 << i)) == 0) {
+            romfs_dir_used_mask |= (1 << i);
             romfs_dir_generation[i]++;
             return i;
         }
@@ -217,13 +217,13 @@ static void romfs_dir_release_id(uint8_t id)
     if (id == ROMFS_ROOT_DIR_ID || id >= ROMFS_MAX_DIRS) {
         return;
     }
-    romfs_dir_used_mask &= (uint16_t) ~(1u << id);
+    romfs_dir_used_mask &= (uint16_t) ~(1 << id);
     romfs_dir_entry_index[id] = ROMFS_INVALID_ENTRY_ID;
 }
 
 static bool romfs_dir_id_valid(uint8_t id)
 {
-    return id < ROMFS_MAX_DIRS && (romfs_dir_used_mask & (1u << id));
+    return id < ROMFS_MAX_DIRS && (romfs_dir_used_mask & (1 << id));
 }
 
 static bool romfs_dir_valid(const romfs_dir *dir)
@@ -472,7 +472,7 @@ void romfs_get_buffers_sizes(uint32_t rom_size, uint32_t *map_size, uint32_t *li
 {
     uint32_t map_bytes = 0;
     uint32_t list_bytes = 0;
-    if (rom_size != 0 && rom_size <= 256u * ROMFS_MB &&
+    if (rom_size != 0 && rom_size <= 256 * ROMFS_MB &&
             (rom_size & (ROMFS_FLASH_SECTOR - 1)) == 0) {
         map_bytes = ((rom_size / ROMFS_FLASH_SECTOR) * sizeof(uint16_t) + ROMFS_FLASH_SECTOR - 1) &
                     ~(ROMFS_FLASH_SECTOR - 1);

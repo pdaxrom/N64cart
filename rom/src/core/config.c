@@ -295,7 +295,7 @@ uint8_t config_pct_to_u8(uint8_t pct)
     if (pct >= 100) {
         return 255;
     }
-    return (uint8_t)(((unsigned)pct * 255u + 50u) / 100u);
+    return (uint8_t)(((unsigned)pct * 255 + 50) / 100);
 }
 
 uint8_t config_opacity_to_alpha(uint8_t opacity_pct)
@@ -309,7 +309,7 @@ void config_apply_led(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct)
         return;
     }
     if (!n64cart_has_rgb_led()) {
-        uint32_t on = (r_pct || g_pct || b_pct) ? 1u : 0u;
+        uint32_t on = (r_pct || g_pct || b_pct) ? 1 : 0;
         io_write(N64CART_LED_CTRL, on);
         return;
     }
@@ -644,7 +644,7 @@ bool config_save(void)
                        (unsigned)cfg.led_b,
                        (unsigned)cfg.screensaver_min,
                        ss_mode_to_key(cfg.screensaver_mode),
-                       cfg.protect_files ? 1u : 0u,
+                       cfg.protect_files ? 1 : 0,
                        cfg.settings_pin);
     if (len <= 0 || (size_t)len >= sizeof(cfg_save_buffer)) {
         syslog(LOG_ERR, "config: formatted buffer overflow");

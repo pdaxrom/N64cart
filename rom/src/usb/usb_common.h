@@ -32,18 +32,18 @@ typedef volatile uint32_t io_wo_32;
 // #define USB_HOST_INTERRUPT_ENDPOINTS (USB_NUM_ENDPOINTS - 1)
 
 // bmRequestType bit definitions
-#define USB_REQ_TYPE_STANDARD 0x00u
-#define USB_REQ_TYPE_TYPE_MASK 0x60u
-#define USB_REQ_TYPE_TYPE_CLASS 0x20u
-#define USB_REQ_TYPE_TYPE_VENDOR 0x40u
+#define USB_REQ_TYPE_STANDARD 0x00
+#define USB_REQ_TYPE_TYPE_MASK 0x60
+#define USB_REQ_TYPE_TYPE_CLASS 0x20
+#define USB_REQ_TYPE_TYPE_VENDOR 0x40
 
-#define USB_REQ_TYPE_RECIPIENT_MASK 0x1fu
-#define USB_REQ_TYPE_RECIPIENT_DEVICE 0x00u
-#define USB_REQ_TYPE_RECIPIENT_INTERFACE 0x01u
-#define USB_REQ_TYPE_RECIPIENT_ENDPOINT 0x02u
+#define USB_REQ_TYPE_RECIPIENT_MASK 0x1f
+#define USB_REQ_TYPE_RECIPIENT_DEVICE 0x00
+#define USB_REQ_TYPE_RECIPIENT_INTERFACE 0x01
+#define USB_REQ_TYPE_RECIPIENT_ENDPOINT 0x02
 
-#define USB_DIR_OUT 0x00u
-#define USB_DIR_IN 0x80u
+#define USB_DIR_OUT 0x00
+#define USB_DIR_IN 0x80
 
 #define USB_TRANSFER_TYPE_CONTROL 0x0
 #define USB_TRANSFER_TYPE_ISOCHRONOUS 0x1
@@ -153,10 +153,10 @@ struct usb_endpoint_descriptor_long {
 } __attribute__((packed));
 
 #define REVERSER32(x) \
-    ((((x) >> 24) & 0x000000FFul) | \
-     (((x) >>  8) & 0x0000FF00ul) | \
-     (((x) <<  8) & 0x00FF0000ul) | \
-     (((x) << 24) & 0xFF000000ul))
+    ((((x) >> 24) & 0x000000FF) | \
+     (((x) >>  8) & 0x0000FF00) | \
+     (((x) <<  8) & 0x00FF0000) | \
+     (((x) << 24) & 0xFF000000))
 
 #define REVERSER16(x) \
     ((((x) & 0xFF00) >> 8) | \

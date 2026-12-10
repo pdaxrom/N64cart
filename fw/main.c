@@ -188,12 +188,12 @@ static bool boot_load_manager_rom(void)
         return false;
     }
 
-    uint32_t num_sectors = (entry.size + ROMFS_FLASH_SECTOR - 1u) / ROMFS_FLASH_SECTOR;
-    if (num_sectors > 16384u) {
+    uint32_t num_sectors = (entry.size + ROMFS_FLASH_SECTOR - 1) / ROMFS_FLASH_SECTOR;
+    if (num_sectors > 16384) {
         return false;
     }
 
-    memset(pi_rom_lookup, 0, 16384u * sizeof(uint16_t));
+    memset(pi_rom_lookup, 0, 16384 * sizeof(uint16_t));
 
     /* Follow the file's sector chain via a 256-byte (128-entry) cached window of flash_map */
     uint32_t map_base = aligned_start + flash_list_size;
@@ -221,8 +221,8 @@ static bool boot_load_manager_rom(void)
             cached_win = win;
         }
 
-        uint32_t next = map_win[sector & 127u];
-        if (i + 1u == num_sectors) {
+        uint32_t next = map_win[sector & 127];
+        if (i + 1 == num_sectors) {
             if (next != sector) {
                 return false;
             }
