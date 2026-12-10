@@ -32,8 +32,11 @@ struct usb_device_configuration {
     const struct usb_configuration_descriptor *config_descriptor;
     const unsigned char *lang_descriptor;
     const unsigned char **descriptor_strings;
+    uint8_t descriptor_strings_count;
     const uint8_t *ms_os_desc_string;
     const uint8_t *ms_winusb_feature_descriptor;
+    const uint8_t *ms_winusb_ext_props_descriptor;
+    uint16_t ms_winusb_ext_props_len;
     // USB num endpoints is 16
     struct usb_endpoint_configuration endpoints[USB_NUM_ENDPOINTS];
 };
@@ -73,7 +76,7 @@ static const struct usb_device_descriptor device_descriptor = {
     .bMaxPacketSize0 = 64,      // Max packet size for ep0
     .idVendor = 0x1209,         // Your vendor id
     .idProduct = 0x6800,        // Your product ID
-    .bcdDevice = 0,             // No device revision number
+    .bcdDevice = 0x0100,        // Bumped so Windows refreshes cached WCID descriptors
     .iManufacturer = 1,         // Manufacturer string index
     .iProduct = 2,              // Product string index
     .iSerialNumber = 0,         // No serial number
@@ -159,4 +162,28 @@ static const uint8_t ms_winusb_feature_descriptor[] = {
     0x00, 0x00, 0x00, 0x00, // 6 BYTES          Reserved
     0x00, 0x00              //
 };
+
+// Microsoft OS 1.0 Extended Properties Feature Descriptor (wIndex = 0x0005)
+// Registers DeviceInterfaceGUID so libusb/WinUSB can open the device on Windows 10/11
+static const uint8_t ms_winusb_ext_props_descriptor[] = {
+    // Header (10 bytes)
+    0x8e, 0x00, 0x00, 0x00, // dwLength: 142 bytes
+    0x00, 0x01,             // bcdVersion: 1.00
+    0x05, 0x00,             // wIndex: Extended Properties (0x0005)
+    0x01, 0x00,             // wCount: 1 custom property section
+    // Custom Property Section (132 bytes)
+    0x84, 0x00, 0x00, 0x00, // dwSize: 132 bytes
+    0x01, 0x00, 0x00, 0x00, // dwPropertyDataType: REG_SZ (1)
+    0x28, 0x00,             // wPropertyNameLength: 40 bytes ("DeviceInterfaceGUID\0")
+    'D', 0, 'e', 0, 'v', 0, 'i', 0, 'c', 0, 'e', 0, 'I', 0, 'n', 0,
+    't', 0, 'e', 0, 'r', 0, 'f', 0, 'a', 0, 'c', 0, 'e', 0, 'G', 0,
+    'U', 0, 'I', 0, 'D', 0, 0x00, 0x00,
+    0x4e, 0x00, 0x00, 0x00, // dwPropertyDataLength: 78 bytes ("{D6A4E6F0-6800-4E64-8364-4E3634434152}\0")
+    '{', 0, 'D', 0, '6', 0, 'A', 0, '4', 0, 'E', 0, '6', 0, 'F', 0,
+    '0', 0, '-', 0, '6', 0, '8', 0, '0', 0, '0', 0, '-', 0, '4', 0,
+    'E', 0, '6', 0, '4', 0, '-', 0, '8', 0, '3', 0, '6', 0, '4', 0,
+    '-', 0, '4', 0, 'E', 0, '3', 0, '6', 0, '3', 0, '4', 0, '4', 0,
+    '3', 0, '4', 0, '1', 0, '5', 0, '2', 0, '}', 0, 0x00, 0x00
+};
+_Static_assert(sizeof(ms_winusb_ext_props_descriptor) == 142, "MS OS Extended Properties descriptor length mismatch");
 #endif

@@ -42,8 +42,12 @@ static bool should_set_address = false;
 static uint8_t dev_addr = 0;
 static volatile bool configured = false;
 
-// Global data buffer for EP0
-static uint8_t ep0_buf[64];
+// Global data buffer for EP0 (4-byte aligned)
+static uint8_t ep0_buf[64] __attribute__((aligned(4)));
+static const uint8_t *ep0_in_ptr = NULL;
+static uint16_t ep0_in_rem = 0;
+static bool ep0_in_zlp = false;
+static bool ep0_in_expect_status = false;
 
 // Struct defining the device configuration
 static struct usb_device_configuration dev_config = {
@@ -52,8 +56,11 @@ static struct usb_device_configuration dev_config = {
     .config_descriptor = &config_descriptor,
     .lang_descriptor = lang_descriptor,
     .descriptor_strings = descriptor_strings,
+    .descriptor_strings_count = sizeof(descriptor_strings) / sizeof(descriptor_strings[0]),
     .ms_os_desc_string = ms_os_desc_string,
     .ms_winusb_feature_descriptor = ms_winusb_feature_descriptor,
+    .ms_winusb_ext_props_descriptor = ms_winusb_ext_props_descriptor,
+    .ms_winusb_ext_props_len = sizeof(ms_winusb_ext_props_descriptor),
     .endpoints = {
         {
             .descriptor = &ep0_out,
@@ -125,15 +132,12 @@ uint8_t usb_prepare_string_descriptor(const unsigned char *str)
     *buf++ = bLength;
     *buf++ = bDescriptorType;
 
-    uint8_t c;
-
-    do {
-        c = *str++;
-        *buf++ = c;
+    while (*str && (size_t)(buf - &ep0_buf[0]) + 2 <= sizeof(ep0_buf)) {
+        *buf++ = *str++;
         *buf++ = 0;
-    } while (c != '\0');
+    }
 
-    return bLength;
+    return (uint8_t)(buf - &ep0_buf[0]);
 }
 
 /**
@@ -286,6 +290,45 @@ void usb_start_transfer(struct usb_endpoint_configuration *ep, uint8_t *buf, uin
     *ep->buffer_control = val;
 }
 
+static void usb_ep0_reset_state(void)
+{
+    ep0_in_ptr = NULL;
+    ep0_in_rem = 0;
+    ep0_in_zlp = false;
+    ep0_in_expect_status = false;
+}
+
+static void usb_stall_ep0(void)
+{
+    usb_ep0_reset_state();
+    struct usb_endpoint_configuration *ep_in = usb_get_endpoint_configuration(EP0_IN_ADDR);
+    struct usb_endpoint_configuration *ep_out = usb_get_endpoint_configuration(EP0_OUT_ADDR);
+    usb_hw_set->ep_stall_arm = USB_EP_STALL_ARM_EP0_IN_BITS | USB_EP_STALL_ARM_EP0_OUT_BITS;
+    *ep_in->buffer_control = USB_BUF_CTRL_STALL;
+    *ep_out->buffer_control = USB_BUF_CTRL_STALL;
+}
+
+static void usb_ep0_send_next_chunk(void)
+{
+    uint16_t chunk = MIN(ep0_in_rem, (uint16_t)sizeof(ep0_buf));
+    if (chunk > 0 && ep0_in_ptr != ep0_buf) {
+        memcpy(ep0_buf, ep0_in_ptr, chunk);
+    }
+    ep0_in_ptr += chunk;
+    ep0_in_rem -= chunk;
+    usb_start_transfer(usb_get_endpoint_configuration(EP0_IN_ADDR), ep0_buf, chunk);
+}
+
+static void usb_ep0_send(const uint8_t *data, uint16_t len, uint16_t wLength)
+{
+    uint16_t total = MIN(len, wLength);
+    ep0_in_ptr = data;
+    ep0_in_rem = total;
+    ep0_in_zlp = (len < wLength) && (total > 0) && ((total % 64) == 0);
+    ep0_in_expect_status = true;
+    usb_ep0_send_next_chunk();
+}
+
 /**
  * @brief Send device descriptor to host
  *
@@ -293,11 +336,7 @@ void usb_start_transfer(struct usb_endpoint_configuration *ep, uint8_t *buf, uin
 void usb_handle_device_descriptor(volatile struct usb_setup_packet *pkt)
 {
     const struct usb_device_descriptor *d = dev_config.device_descriptor;
-    // EP0 in
-    struct usb_endpoint_configuration *ep = usb_get_endpoint_configuration(EP0_IN_ADDR);
-    // Always respond with pid 1
-    ep->next_pid = 1;
-    usb_start_transfer(ep, (uint8_t *) d, MIN(sizeof(struct usb_device_descriptor), pkt->wLength));
+    usb_ep0_send((const uint8_t *)d, sizeof(struct usb_device_descriptor), pkt->wLength);
 }
 
 /**
@@ -314,29 +353,24 @@ void usb_handle_config_descriptor(volatile struct usb_setup_packet *pkt)
 
     uint8_t *buf = &ep0_buf[0];
 
-    // First request will want just the config descriptor
     const struct usb_configuration_descriptor *d = dev_config.config_descriptor;
     memcpy((void *)buf, d, sizeof(struct usb_configuration_descriptor));
     buf += sizeof(struct usb_configuration_descriptor);
 
-    // If we more than just the config descriptor copy it all
-    if (pkt->wLength >= d->wTotalLength) {
-        memcpy((void *)buf, dev_config.interface_descriptor, sizeof(struct usb_interface_descriptor));
-        buf += sizeof(struct usb_interface_descriptor);
-        const struct usb_endpoint_configuration *ep = dev_config.endpoints;
+    memcpy((void *)buf, dev_config.interface_descriptor, sizeof(struct usb_interface_descriptor));
+    buf += sizeof(struct usb_interface_descriptor);
+    const struct usb_endpoint_configuration *ep = dev_config.endpoints;
 
-        // Copy all the endpoint descriptors starting from EP1
-        for (uint i = 2; i < USB_NUM_ENDPOINTS; i++) {
-            if (ep[i].descriptor) {
-                memcpy((void *)buf, ep[i].descriptor, sizeof(struct usb_endpoint_descriptor));
-                buf += sizeof(struct usb_endpoint_descriptor);
-            }
+    // Copy all the endpoint descriptors starting from EP1
+    for (uint i = 2; i < USB_NUM_ENDPOINTS; i++) {
+        if (ep[i].descriptor) {
+            memcpy((void *)buf, ep[i].descriptor, sizeof(struct usb_endpoint_descriptor));
+            buf += sizeof(struct usb_endpoint_descriptor);
         }
     }
-    // Send data
-    // Get len by working out end of buffer subtract start of buffer
-    uint32_t len = (uint32_t) buf - (uint32_t) & ep0_buf[0];
-    usb_start_transfer(usb_get_endpoint_configuration(EP0_IN_ADDR), &ep0_buf[0], MIN(len, pkt->wLength));
+
+    uint16_t len = (uint16_t)(buf - &ep0_buf[0]);
+    usb_ep0_send(&ep0_buf[0], len, pkt->wLength);
 }
 
 /**
@@ -352,6 +386,9 @@ void usb_bus_reset(void)
     should_set_address = false;
     usb_hw->dev_addr_ctrl = 0;
     configured = false;
+    usb_ep0_reset_state();
+    usb_get_endpoint_configuration(EP0_IN_ADDR)->next_pid = 1;
+    usb_get_endpoint_configuration(EP0_OUT_ADDR)->next_pid = 1;
     usb_reset_endpoints_state();
 }
 
@@ -376,30 +413,40 @@ void usb_handle_string_descriptor(volatile struct usb_setup_packet *pkt)
     } else if (i == MS_OS_DESC_STRING_INDEX) {
         len = dev_config.ms_os_desc_string[0];
         memcpy(&ep0_buf[0], dev_config.ms_os_desc_string, len);
-    } else {
+    } else if (i >= 1 && i <= dev_config.descriptor_strings_count) {
         // Prepare fills in ep0_buf
         len = usb_prepare_string_descriptor(dev_config.descriptor_strings[i - 1]);
+    } else {
+        usb_stall_ep0();
+        return;
     }
 
-    usb_start_transfer(usb_get_endpoint_configuration(EP0_IN_ADDR), &ep0_buf[0], MIN(len, pkt->wLength));
+    usb_ep0_send(&ep0_buf[0], len, pkt->wLength);
 }
 
 /**
- * @brief
- *
- * @param
+ * @brief Handle Microsoft OS 1.0 vendor descriptor requests (Compat ID & Extended Properties).
  */
 void usb_handle_ms_compat_id_features_descriptor(volatile struct usb_setup_packet *pkt)
 {
-    uint8_t len = 0;
-    if (pkt->bRequest == dev_config.ms_os_desc_string[MS_OS_DESC_VENDOR_CODE_OFFSET] && pkt->wIndex == 0x04) {
-        len = dev_config.ms_winusb_feature_descriptor[0];
+    if (pkt->bRequest == dev_config.ms_os_desc_string[MS_OS_DESC_VENDOR_CODE_OFFSET]) {
+        if (pkt->wIndex == 0x04) {
+            uint16_t len = dev_config.ms_winusb_feature_descriptor[0];
 #ifdef USB_DEBUG
-        cart_printf("ms compat id featires descriptor %d!!!\n", len);
+            cart_printf("ms compat id descriptor %d\n", len);
 #endif
-        memcpy(&ep0_buf[0], dev_config.ms_winusb_feature_descriptor, len);
+            usb_ep0_send(dev_config.ms_winusb_feature_descriptor, len, pkt->wLength);
+            return;
+        }
+        if (pkt->wIndex == 0x05 && (pkt->wValue & 0xff) == 0) {
+#ifdef USB_DEBUG
+            cart_printf("ms ext props descriptor %d\n", dev_config.ms_winusb_ext_props_len);
+#endif
+            usb_ep0_send(dev_config.ms_winusb_ext_props_descriptor, dev_config.ms_winusb_ext_props_len, pkt->wLength);
+            return;
+        }
     }
-    usb_start_transfer(usb_get_endpoint_configuration(EP0_IN_ADDR), &ep0_buf[0], MIN(len, pkt->wLength));
+    usb_stall_ep0();
 }
 
 /**
@@ -407,6 +454,7 @@ void usb_handle_ms_compat_id_features_descriptor(volatile struct usb_setup_packe
  */
 void usb_acknowledge_out_request(void)
 {
+    usb_ep0_reset_state();
     usb_start_transfer(usb_get_endpoint_configuration(EP0_IN_ADDR), NULL, 0);
 }
 
@@ -431,14 +479,24 @@ void usb_set_device_address(volatile struct usb_setup_packet *pkt)
 }
 
 /**
- * @brief Handles a SET_CONFIGRUATION request from the host. Assumes one configuration so simply
- * sends a zero length status packet back to the host.
+ * @brief Handles a SET_CONFIGURATION request from the host.
  *
  * @param pkt, the setup packet from the host.
  */
 void usb_set_device_configuration(volatile struct usb_setup_packet *pkt)
 {
-    // Only one configuration so just acknowledge the request
+    uint8_t cfg = pkt->wValue & 0xff;
+    if (cfg == 0) {
+        configured = false;
+        usb_reset_endpoints_state();
+        usb_acknowledge_out_request();
+        return;
+    }
+    if (cfg != 1) {
+        usb_stall_ep0();
+        return;
+    }
+
 #ifdef USB_DEBUG
     cart_printf("Device Enumerated\r\n");
 #endif
@@ -469,8 +527,11 @@ void usb_handle_setup_packet(void)
     cart_printf("req_direction %d, req %d\n", req_direction, req);
 #endif
 
-    // Reset PID to 1 for EP0 IN
+    // Reset EP0 state and PID to DATA1 for both directions
+    usb_ep0_reset_state();
     usb_get_endpoint_configuration(EP0_IN_ADDR)->next_pid = 1;
+    usb_get_endpoint_configuration(EP0_OUT_ADDR)->next_pid = 1;
+    *usb_get_endpoint_configuration(EP0_OUT_ADDR)->buffer_control = 0;
 
     if (req_direction == USB_DIR_OUT) {
         if (req == USB_REQUEST_SET_ADDRESS) {
@@ -478,10 +539,35 @@ void usb_handle_setup_packet(void)
         } else if (req == USB_REQUEST_SET_CONFIGURATION) {
             usb_set_device_configuration(pkt);
         } else {
+            usb_stall_ep0();
+        }
+    } else if (req_direction == (USB_DIR_OUT | USB_REQ_TYPE_RECIPIENT_INTERFACE)) {
+        if (req == USB_REQUEST_SET_INTERFACE && pkt->wIndex == 0 && pkt->wValue == 0) {
             usb_acknowledge_out_request();
-#ifdef USB_DEBUG
-            cart_printf("Other OUT request (0x%x)\r\n", pkt->bRequest);
-#endif
+        } else {
+            usb_stall_ep0();
+        }
+    } else if (req_direction == (USB_DIR_OUT | USB_REQ_TYPE_RECIPIENT_ENDPOINT)) {
+        if (req == USB_REQUEST_CLEAR_FEATURE && pkt->wValue == USB_FEAT_ENDPOINT_HALT) {
+            uint8_t ep_addr = pkt->wIndex & 0xff;
+            struct usb_endpoint_configuration *ep = usb_get_endpoint_configuration(ep_addr);
+            if (!ep) {
+                usb_stall_ep0();
+                return;
+            }
+            if (ep_addr == EP1_OUT_ADDR) {
+                ep->next_pid = 0;
+                *ep->buffer_control = 0;
+                if (configured) {
+                    usb_start_transfer(ep, NULL, 64);
+                }
+            } else if (ep_addr == EP2_IN_ADDR) {
+                ep->next_pid = 0;
+                *ep->buffer_control = 0;
+            }
+            usb_acknowledge_out_request();
+        } else {
+            usb_stall_ep0();
         }
     } else if (req_direction == USB_DIR_IN) {
         if (req == USB_REQUEST_GET_DESCRIPTOR) {
@@ -490,37 +576,59 @@ void usb_handle_setup_packet(void)
             switch (descriptor_type) {
             case USB_DT_DEVICE:
                 usb_handle_device_descriptor(pkt);
-#ifdef USB_DEBUG
-                cart_printf("GET DEVICE DESCRIPTOR (len = %d)\r\n", pkt->wLength);
-#endif
                 break;
 
             case USB_DT_CONFIG:
                 usb_handle_config_descriptor(pkt);
-#ifdef USB_DEBUG
-                cart_printf("GET CONFIG DESCRIPTOR (len = %d)\r\n", pkt->wLength);
-#endif
                 break;
 
             case USB_DT_STRING:
                 usb_handle_string_descriptor(pkt);
-#ifdef USB_DEBUG
-                cart_printf("GET STRING DESCRIPTOR (len = %d)\r\n", pkt->wLength);
-#endif
                 break;
 
-#ifdef USB_DEBUG
             default:
-                cart_printf("Unhandled GET_DESCRIPTOR type 0x%x\r\n", descriptor_type);
-#endif
+                usb_stall_ep0();
+                break;
             }
+        } else if (req == USB_REQUEST_GET_STATUS) {
+            ep0_buf[0] = 0x01; // Self-powered
+            ep0_buf[1] = 0x00;
+            usb_ep0_send(ep0_buf, 2, pkt->wLength);
+        } else if (req == USB_REQUEST_GET_CONFIGURATION) {
+            ep0_buf[0] = configured ? 1 : 0;
+            usb_ep0_send(ep0_buf, 1, pkt->wLength);
         } else {
-#ifdef USB_DEBUG
-            cart_printf("Other IN request (0x%x)\r\n", pkt->bRequest);
-#endif
+            usb_stall_ep0();
         }
-    } else if (req_direction == 0xc0) {
+    } else if (req_direction == (USB_DIR_IN | USB_REQ_TYPE_RECIPIENT_INTERFACE)) {
+        if (req == USB_REQUEST_GET_STATUS && pkt->wIndex == 0) {
+            ep0_buf[0] = 0x00;
+            ep0_buf[1] = 0x00;
+            usb_ep0_send(ep0_buf, 2, pkt->wLength);
+        } else if (req == USB_REQUEST_GET_INTERFACE && pkt->wIndex == 0) {
+            ep0_buf[0] = 0x00;
+            usb_ep0_send(ep0_buf, 1, pkt->wLength);
+        } else {
+            usb_stall_ep0();
+        }
+    } else if (req_direction == (USB_DIR_IN | USB_REQ_TYPE_RECIPIENT_ENDPOINT)) {
+        if (req == USB_REQUEST_GET_STATUS) {
+            struct usb_endpoint_configuration *ep = usb_get_endpoint_configuration(pkt->wIndex & 0xff);
+            if (!ep) {
+                usb_stall_ep0();
+                return;
+            }
+            ep0_buf[0] = (*ep->buffer_control & USB_BUF_CTRL_STALL) ? 0x01 : 0x00;
+            ep0_buf[1] = 0x00;
+            usb_ep0_send(ep0_buf, 2, pkt->wLength);
+        } else {
+            usb_stall_ep0();
+        }
+    } else if (req_direction == (USB_DIR_IN | USB_REQ_TYPE_TYPE_VENDOR | USB_REQ_TYPE_RECIPIENT_DEVICE) ||
+               req_direction == (USB_DIR_IN | USB_REQ_TYPE_TYPE_VENDOR | USB_REQ_TYPE_RECIPIENT_INTERFACE)) {
         usb_handle_ms_compat_id_features_descriptor(pkt);
+    } else {
+        usb_stall_ep0();
     }
 }
 
@@ -651,13 +759,23 @@ void isr_usbctrl(void)
  */
 void ep0_in_handler(uint8_t *buf, uint16_t len)
 {
+    (void)buf;
+    (void)len;
+
     if (should_set_address) {
         // Set actual device address in hardware
         usb_hw->dev_addr_ctrl = dev_addr;
         should_set_address = false;
-    } else {
-        // Receive a zero length status packet from the host on EP0 OUT
+    } else if (ep0_in_rem > 0) {
+        usb_ep0_send_next_chunk();
+    } else if (ep0_in_zlp) {
+        ep0_in_zlp = false;
+        usb_start_transfer(usb_get_endpoint_configuration(EP0_IN_ADDR), NULL, 0);
+    } else if (ep0_in_expect_status) {
+        ep0_in_expect_status = false;
+        // Receive a zero length status packet from the host on EP0 OUT (always DATA1)
         struct usb_endpoint_configuration *ep = usb_get_endpoint_configuration(EP0_OUT_ADDR);
+        ep->next_pid = 1;
         usb_start_transfer(ep, NULL, 0);
     }
 }
