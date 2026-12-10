@@ -19,6 +19,12 @@
 
 #define CONFIG_OPACITY_STEP              10
 #define CONFIG_OPACITY_DEFAULT           70
+#define CONFIG_MOUSE_SPEED_MIN           1
+#define CONFIG_MOUSE_SPEED_MAX           10
+#define CONFIG_MOUSE_SPEED_DEFAULT       5
+#define CONFIG_MOUSE_WHEEL_MIN           1
+#define CONFIG_MOUSE_WHEEL_MAX           10
+#define CONFIG_MOUSE_WHEEL_DEFAULT       5
 #define CONFIG_ROM_OPTS_MAX              32
 
 #define CONFIG_ROM_SAVE_AUTO             (-1)
@@ -57,6 +63,8 @@ typedef struct {
     uint8_t led_r;      /* 0..100 percent */
     uint8_t led_g;      /* 0..100 percent */
     uint8_t led_b;      /* 0..100 percent */
+    uint8_t mouse_speed;      /* 1..10 */
+    uint8_t mouse_wheel_sens; /* 1..10 */
     uint16_t screensaver_min;
     config_ss_mode_t screensaver_mode;
     bool protect_files;
@@ -103,6 +111,8 @@ void config_set_autoboot_delay_ms(uint32_t delay_ms);
 void config_set_resolution(config_res_t res);
 void config_set_ui_opacity(uint8_t opacity_pct);
 void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct);
+void config_set_mouse_speed(uint8_t speed);
+void config_set_mouse_wheel_sens(uint8_t sens);
 void config_set_screensaver_min(uint16_t minutes);
 void config_set_screensaver_mode(config_ss_mode_t mode);
 void config_set_protect_files(bool enable);

@@ -94,6 +94,25 @@ int ui_popup_run(const char *title, const char *const *items, int item_count)
             return -1;
         }
 
+        if (in.mouse.right_pressed) {
+            ui_dirty_all();
+            return -1;
+        }
+        if (in.mouse.moved || in.mouse.left_pressed) {
+            int hit = ui_list_hit_test(&list, cx, cy, cw, row_h, in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                ui_list_select_dirty(&list, hit, cx, cy, cw, row_h);
+                if (in.mouse.left_pressed) {
+                    ui_dirty_all();
+                    return list.selected;
+                }
+            } else if (in.mouse.left_pressed &&
+                       !ui_point_in_rect(in.mouse.x, in.mouse.y, win.x, win.y, win.w, win.h)) {
+                ui_dirty_all();
+                return -1;
+            }
+        }
+
         if (in.pressed.a || in.pressed.start) {
             ui_dirty_all();
             return list.selected;

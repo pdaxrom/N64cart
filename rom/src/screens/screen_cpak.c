@@ -780,14 +780,35 @@ void screen_cpak_open(void)
             ui_dirty_all();
         }
 
-        if (in.pressed.b || in.pressed.z) {
+        if (in.pressed.b || in.pressed.z || in.mouse.right_pressed) {
             break;
         }
 
         ui_list_handle_input_dirty(&list, &in, cx, cy, cw, CPAK_ROW_H);
 
-        if (list.selected == CPAK_ACT_PORT && (in.nav_left || in.nav_right)) {
-            int dir = in.nav_left ? -1 : 1;
+        int mouse_arrow = 0;
+        bool mouse_activate = false;
+        if (in.mouse.left_pressed) {
+            int hit = ui_list_hit_test(&list, cx, cy, cw, CPAK_ROW_H, in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                bool was_sel = (hit == list.selected);
+                ui_list_select_dirty(&list, hit, cx, cy, cw, CPAK_ROW_H);
+                mouse_arrow = ui_list_hit_test_arrows(&list, hit, cx, cw, in.mouse.x,
+                                                      cpak_row_cb, &st);
+                if (mouse_arrow == 0 && (was_sel || in.mouse.left_dblclick)) {
+                    mouse_activate = true;
+                }
+            }
+        }
+
+        int dir = mouse_arrow;
+        if (in.nav_left) {
+            dir = -1;
+        } else if (in.nav_right) {
+            dir = 1;
+        }
+
+        if (list.selected == CPAK_ACT_PORT && dir != 0) {
             joypad_port_t next_port = (joypad_port_t)(((int)st.port + dir + JOYPAD_PORT_COUNT) %
                                                       JOYPAD_PORT_COUNT);
             cpak_probe_state(&st, next_port);
@@ -795,7 +816,7 @@ void screen_cpak_open(void)
             continue;
         }
 
-        if (in.pressed.a) {
+        if (in.pressed.a || mouse_activate) {
             switch (list.selected) {
             case CPAK_ACT_PORT: {
                 joypad_port_t next_port = (joypad_port_t)(((int)st.port + 1) % JOYPAD_PORT_COUNT);

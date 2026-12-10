@@ -33,6 +33,10 @@ typedef void (*ui_list_row_cb_t)(int index, char *left_buf, size_t left_size,
 void ui_list_init(ui_list_t *list, int count, int visible_rows);
 void ui_list_set_count(ui_list_t *list, int count);
 void ui_list_select(ui_list_t *list, int index);
+int ui_list_hit_test(const ui_list_t *list, int vx, int vy, int vw, int row_h, int mx, int my);
+int ui_list_hit_test_arrows(const ui_list_t *list, int idx, int vx, int vw, int mx,
+                            ui_list_row_cb_t row_cb, void *user_data);
+bool ui_list_select_dirty(ui_list_t *list, int index, int vx, int vy, int vw, int row_h);
 bool ui_list_handle_input(ui_list_t *list, const ui_input_t *input);
 bool ui_list_handle_input_dirty(ui_list_t *list, const ui_input_t *input,
                                 int vx, int vy, int vw, int row_h);

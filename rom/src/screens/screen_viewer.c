@@ -75,15 +75,15 @@ void screen_viewer_open(const char *image_path)
             ui_dirty_all();
         }
 
-        if (in.pressed.b) {
+        if (in.pressed.b || in.mouse.right_pressed) {
             break;
         }
-        if (in.pressed.c_left || in.pressed.z) {
+        if (in.pressed.c_left || in.pressed.z || in.mouse.middle_pressed) {
             show_hint = !show_hint;
             hint_auto = false;
             ui_dirty_all();
         }
-        if ((in.pressed.a || in.pressed.start) && !config_get()->protect_files) {
+        if ((in.pressed.a || in.pressed.start || in.mouse.left_pressed) && !config_get()->protect_files) {
             static const char *const items[] = {
                 "Set as Background",
                 "Back to Image",
@@ -102,15 +102,17 @@ void screen_viewer_open(const char *image_path)
         if (ui_dirty_is_view_pending()) {
             ui_frame_t frame;
             if (ui_render_begin(&frame)) {
-                ui_draw_bg(frame.disp);
+                if (frame.full_redraw) {
+                    ui_draw_bg(frame.disp);
 
-                if (show_hint) {
-                    const char *hint = config_get()->protect_files
-                        ? "[C-L]/[Z] Hide Hint   [B] Back"
-                        : "[A]/[Start] Options   [B] Back";
-                    ui_draw_box(frame.disp, 0, UI_VHEIGHT - 14, UI_VWIDTH, 14, UI_COL_FOOTER_BG);
-                    ui_draw_text_centered(frame.disp, 0, UI_VWIDTH, UI_VHEIGHT - 11,
-                                          hint, UI_COL_TEXT);
+                    if (show_hint) {
+                        const char *hint = config_get()->protect_files
+                            ? "[C-L]/[Z] Hide Hint   [B] Back"
+                            : "[A]/[Start] Options   [B] Back";
+                        ui_draw_box(frame.disp, 0, UI_VHEIGHT - 14, UI_VWIDTH, 14, UI_COL_FOOTER_BG);
+                        ui_draw_text_centered(frame.disp, 0, UI_VWIDTH, UI_VHEIGHT - 11,
+                                              hint, UI_COL_TEXT);
+                    }
                 }
 
                 ui_render_end(&frame);

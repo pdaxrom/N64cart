@@ -18,6 +18,7 @@
 #include "syslog.h"
 #include "core/config.h"
 #include "core/keyboard.h"
+#include "core/mouse.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/usb_mgr.h"
@@ -71,6 +72,44 @@ typedef struct {
 static void *fb_slot_addrs[2] = { NULL, NULL };
 static ui_fb_dirty_t fb_dirty[2];
 static bool view_dirty = true;
+
+#define MOUSE_CURSOR_W  11
+#define MOUSE_CURSOR_H  16
+
+typedef struct {
+    bool saved;
+    int px;
+    int py;
+    int pw;
+    int ph;
+    uint32_t pixels[(MOUSE_CURSOR_W * 2) * (MOUSE_CURSOR_H * 2)];
+} ui_cursor_save_t;
+
+static const char *const mouse_cursor_bmp[MOUSE_CURSOR_H] = {
+    "X..........",
+    "XX.........",
+    "XOX........",
+    "XOOX.......",
+    "XOOOX......",
+    "XOOOOX.....",
+    "XOOOOOX....",
+    "XOOOOOOX...",
+    "XOOOOOOOX..",
+    "XOOOOOOOOX.",
+    "XOOOOOXXXXX",
+    "XOOXOOX....",
+    "XOX.XOOX...",
+    "XX..XOOX...",
+    "X....XOOX..",
+    ".....XXXX..",
+};
+
+static ui_cursor_save_t cursor_save[2];
+static bool cursor_last_visible = false;
+static int cursor_last_x = -1;
+static int cursor_last_y = -1;
+static bool cursor_dirty = false;
+static bool cursor_suppressed = false;
 
 static void build_hires_font_cache(void)
 {
@@ -242,7 +281,18 @@ void ui_dirty_add(int vx, int vy, int vw, int vh)
 
 bool ui_dirty_is_view_pending(void)
 {
-    return view_dirty || fb_dirty[0].full || fb_dirty[1].full;
+    return view_dirty || cursor_dirty || fb_dirty[0].full || fb_dirty[1].full;
+}
+
+static int find_fb_slot(void *buf_addr)
+{
+    if (fb_slot_addrs[0] == buf_addr) {
+        return 0;
+    }
+    if (fb_slot_addrs[1] == buf_addr) {
+        return 1;
+    }
+    return -1;
 }
 
 static int get_fb_slot(void *buf_addr)
@@ -257,18 +307,123 @@ static int get_fb_slot(void *buf_addr)
         fb_slot_addrs[0] = buf_addr;
         fb_dirty[0].full = true;
         fb_dirty[0].count = 0;
+        cursor_save[0].saved = false;
         return 0;
     }
     if (fb_slot_addrs[1] == NULL) {
         fb_slot_addrs[1] = buf_addr;
         fb_dirty[1].full = true;
         fb_dirty[1].count = 0;
+        cursor_save[1].saved = false;
         return 1;
     }
     fb_slot_addrs[0] = buf_addr;
     fb_dirty[0].full = true;
     fb_dirty[0].count = 0;
+    cursor_save[0].saved = false;
     return 0;
+}
+
+static void cursor_restore_slot(surface_t *surf, int slot)
+{
+    if (!surf || !surf->buffer || slot < 0 || slot > 1 || !cursor_save[slot].saved) {
+        return;
+    }
+
+    const ui_cursor_save_t *cs = &cursor_save[slot];
+    int stride_px = (int)(surf->stride >> 2);
+    uint32_t *dst_base = (uint32_t *)surf->buffer;
+    const uint32_t *src = cs->pixels;
+
+    for (int row = 0; row < cs->ph; row++) {
+        memcpy(&dst_base[(cs->py + row) * stride_px + cs->px], src, (size_t)cs->pw * 4);
+        src += cs->pw;
+    }
+    cursor_save[slot].saved = false;
+}
+
+static void cursor_draw_slot(surface_t *surf, int slot)
+{
+    if (!surf || !surf->buffer || slot < 0 || slot > 1) {
+        return;
+    }
+    if (cursor_suppressed || !mouse_is_visible()) {
+        return;
+    }
+
+    int mx = 0;
+    int my = 0;
+    mouse_get_pos(&mx, &my);
+
+    int scale = scr_scale > 0 ? scr_scale : 1;
+    if (scale > 2) {
+        scale = 2;
+    }
+
+    int px = mx * scale;
+    int py = my * scale;
+    int sw = (int)surf->width;
+    int sh = (int)surf->height;
+    if (px < 0 || py < 0 || px >= sw || py >= sh) {
+        return;
+    }
+
+    int pw = MOUSE_CURSOR_W * scale;
+    int ph = MOUSE_CURSOR_H * scale;
+    if (px + pw > sw) {
+        pw = sw - px;
+    }
+    if (py + ph > sh) {
+        ph = sh - py;
+    }
+    if (pw <= 0 || ph <= 0) {
+        return;
+    }
+
+    int stride_px = (int)(surf->stride >> 2);
+    uint32_t *fb = (uint32_t *)surf->buffer;
+
+    ui_cursor_save_t *cs = &cursor_save[slot];
+    cs->px = px;
+    cs->py = py;
+    cs->pw = pw;
+    cs->ph = ph;
+    uint32_t *dst = cs->pixels;
+    for (int row = 0; row < ph; row++) {
+        memcpy(dst, &fb[(py + row) * stride_px + px], (size_t)pw * 4);
+        dst += pw;
+    }
+    cs->saved = true;
+
+    const uint32_t col_outline = UI_RGBA(12, 16, 24, 255);
+    const uint32_t col_fill = UI_RGBA(248, 250, 255, 255);
+
+    for (int by = 0; by < MOUSE_CURSOR_H; by++) {
+        const char *line = mouse_cursor_bmp[by];
+        for (int bx = 0; bx < MOUSE_CURSOR_W; bx++) {
+            char c = line[bx];
+            if (c == '.') {
+                continue;
+            }
+            uint32_t col = (c == 'X') ? col_outline : col_fill;
+            int dy0 = py + by * scale;
+            int dx0 = px + bx * scale;
+            for (int sy = 0; sy < scale; sy++) {
+                int y = dy0 + sy;
+                if (y >= sh) {
+                    break;
+                }
+                uint32_t *row_ptr = &fb[y * stride_px];
+                for (int sx = 0; sx < scale; sx++) {
+                    int x = dx0 + sx;
+                    if (x >= sw) {
+                        break;
+                    }
+                    row_ptr[x] = col;
+                }
+            }
+        }
+    }
 }
 
 bool ui_init(bool is_hires)
@@ -280,6 +435,10 @@ bool ui_init(bool is_hires)
     ui_hires_mode = is_hires;
     fb_slot_addrs[0] = NULL;
     fb_slot_addrs[1] = NULL;
+    cursor_save[0].saved = false;
+    cursor_save[1].saved = false;
+    cursor_last_visible = false;
+    cursor_dirty = false;
     ui_dirty_all();
 
     int max_width = is_hires ? 640 : 320;
@@ -306,6 +465,7 @@ bool ui_init(bool is_hires)
 
     scr_width = display_get_width();
     scr_height = display_get_height();
+    mouse_init();
     ui_screensaver_reset();
     syslog(LOG_INFO, "ui: display %dx%d scale=%d", scr_width, scr_height, scr_scale);
     return bg_img_buffer != NULL;
@@ -399,15 +559,23 @@ display_context_t ui_surface_begin_cached(display_context_t raw_disp, surface_t 
 {
     *cached_out = *raw_disp;
     cached_out->buffer = CachedAddr(raw_disp->buffer);
+    int slot = find_fb_slot(raw_disp->buffer);
+    if (slot >= 0) {
+        cursor_restore_slot(cached_out, slot);
+    }
     return cached_out;
 }
 
 void ui_surface_show_cached(display_context_t raw_disp, const surface_t *cached_surf)
 {
-    (void)cached_surf;
     if (!raw_disp) {
         return;
     }
+    if (cached_surf) {
+        int slot = get_fb_slot(raw_disp->buffer);
+        cursor_draw_slot((surface_t *)cached_surf, slot);
+    }
+    cursor_dirty = false;
     data_cache_writeback_invalidate_all();
     display_show(raw_disp);
 }
@@ -705,6 +873,10 @@ void ui_stabilize_surface(display_context_t disp)
 
 static void show_usb_splash_frame(display_context_t disp)
 {
+    int slot = find_fb_slot(disp->buffer);
+    if (slot >= 0) {
+        cursor_save[slot].saved = false;
+    }
     usb_mgr_draw_splash(disp, scr_width, scr_height);
     ui_stabilize_surface(disp);
     display_show(disp);
@@ -775,6 +947,10 @@ static bool check_joypad_activity_normal(void)
             ss_stick_valid[p] = false;
             continue;
         }
+        if (joypad_get_style((joypad_port_t)p) == JOYPAD_STYLE_MOUSE) {
+            ss_stick_valid[p] = false;
+            continue;
+        }
         joypad_inputs_t ji = joypad_get_inputs((joypad_port_t)p);
         if (ji.btn.raw != 0) {
             active = true;
@@ -783,7 +959,7 @@ static bool check_joypad_activity_normal(void)
             active = true;
         }
     }
-    if (keyboard_any_pressed()) {
+    if (keyboard_any_pressed() || mouse_any_activity()) {
         active = true;
     }
     return active;
@@ -840,6 +1016,9 @@ static bool poll_port_joybus_activity(int port)
     uint16_t btns = ((uint16_t)output[recv_off] << 8) | output[recv_off + 1];
     int8_t sx = (int8_t)output[recv_off + 2];
     int8_t sy = (int8_t)output[recv_off + 3];
+    if (joypad_get_style((joypad_port_t)port) == JOYPAD_STYLE_MOUSE) {
+        return (btns != 0) || (sx != 0) || (sy != 0);
+    }
     bool stick_moved = screensaver_check_stick_delta(port, sx, sy);
     return (btns != 0) || stick_moved;
 }
@@ -916,6 +1095,7 @@ static void run_screensaver_sleep(config_ss_mode_t mode)
             if (mode == CONFIG_SS_BLACK) {
                 joypad_poll();
                 keyboard_poll();
+                mouse_poll();
                 if (check_joypad_activity_normal()) {
                     woke_by_input = true;
                     break;
@@ -951,10 +1131,37 @@ static void run_screensaver_sleep(config_ss_mode_t mode)
     if (woke_by_input) {
         ss_wake_suppress = true;
         keyboard_clear_events();
+        mouse_clear_edges();
     }
 
     ui_screensaver_reset();
     ui_dirty_all();
+}
+
+static joypad_port_t find_gamepad_port(void)
+{
+    for (int p = 0; p < JOYPAD_PORT_COUNT; p++) {
+        if (joypad_is_connected((joypad_port_t)p) &&
+                joypad_get_style((joypad_port_t)p) != JOYPAD_STYLE_MOUSE) {
+            return (joypad_port_t)p;
+        }
+    }
+    return JOYPAD_PORT_1;
+}
+
+static void sync_cursor_dirty(void)
+{
+    bool cur_vis = mouse_is_visible();
+    int cur_mx = 0;
+    int cur_my = 0;
+    mouse_get_pos(&cur_mx, &cur_my);
+    if (cur_vis != cursor_last_visible ||
+            (cur_vis && (cur_mx != cursor_last_x || cur_my != cursor_last_y))) {
+        cursor_last_visible = cur_vis;
+        cursor_last_x = cur_mx;
+        cursor_last_y = cur_my;
+        cursor_dirty = true;
+    }
 }
 
 static void poll_ui_input(ui_input_t *in)
@@ -963,21 +1170,34 @@ static void poll_ui_input(ui_input_t *in)
 
     joypad_poll();
     keyboard_poll();
+    mouse_poll();
+
+    joypad_port_t pad_port = find_gamepad_port();
+    bool pad_is_mouse = joypad_is_connected(pad_port) &&
+                        (joypad_get_style(pad_port) == JOYPAD_STYLE_MOUSE);
 
     if (ss_wake_suppress) {
-        joypad_buttons_t held_now = joypad_get_buttons_held(JOYPAD_PORT_1);
-        joypad_buttons_t cur_now = joypad_get_buttons(JOYPAD_PORT_1);
+        joypad_buttons_t held_now = pad_is_mouse ? (joypad_buttons_t){ 0 } : joypad_get_buttons_held(pad_port);
+        joypad_buttons_t cur_now = pad_is_mouse ? (joypad_buttons_t){ 0 } : joypad_get_buttons(pad_port);
+        mouse_state_t ms_now;
+        mouse_get_state(&ms_now);
         keyboard_clear_events();
-        if (held_now.raw == 0 && cur_now.raw == 0 && !keyboard_any_pressed()) {
+        mouse_clear_edges();
+        if (held_now.raw == 0 && cur_now.raw == 0 &&
+                !keyboard_any_pressed() &&
+                !ms_now.left_down && !ms_now.right_down && !ms_now.middle_down) {
             ss_wake_suppress = false;
         }
         repeat_active = false;
         repeat_count = 0;
+        sync_cursor_dirty();
         return;
     }
 
-    in->pressed = joypad_get_buttons_pressed(JOYPAD_PORT_1);
-    in->held = joypad_get_buttons_held(JOYPAD_PORT_1);
+    if (!pad_is_mouse) {
+        in->pressed = joypad_get_buttons_pressed(pad_port);
+        in->held = joypad_get_buttons_held(pad_port);
+    }
 
     bool any_pressed = in->pressed.d_up || in->pressed.d_down ||
                        in->pressed.d_left || in->pressed.d_right ||
@@ -1084,7 +1304,21 @@ static void poll_ui_input(ui_input_t *in)
         default:
             break;
         }
+        mouse_hide();
     }
+
+    mouse_get_state(&in->mouse);
+    if (in->mouse.wheel > 0) {
+        in->nav_up = true;
+    } else if (in->mouse.wheel < 0) {
+        in->nav_down = true;
+    }
+    sync_cursor_dirty();
+}
+
+bool ui_point_in_rect(int px, int py, int rx, int ry, int rw, int rh)
+{
+    return px >= rx && py >= ry && px < (rx + rw) && py < (ry + rh);
 }
 
 int ui_accel_step(const ui_input_t *in)
@@ -1134,7 +1368,9 @@ static bool service_usb_blocking(void)
                 ui_draw_bg(disp);
                 ui_draw_frame(disp, 48, 98, 224, 44, UI_COL_WIN_BG, UI_COL_WIN_BORDER);
                 ui_draw_text_centered(disp, 48, 224, 116, msg, UI_COL_TEXT);
+                cursor_suppressed = true;
                 ui_surface_show_cached(raw_disp, &cached);
+                cursor_suppressed = false;
                 ui_dirty_all();
 
                 if (did_reload) {
@@ -1186,7 +1422,10 @@ void ui_poll_events(ui_input_t *input_out, bool *romfs_reloaded_out)
     } else {
         joypad_poll();
         keyboard_poll();
+        mouse_poll();
         keyboard_clear_events();
+        mouse_clear_edges();
+        sync_cursor_dirty();
     }
 
     uint16_t ss_min = config_get()->screensaver_min;

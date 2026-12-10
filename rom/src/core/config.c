@@ -290,6 +290,17 @@ static uint8_t clamp_pct(long val)
     return (uint8_t)val;
 }
 
+static uint8_t clamp_mouse_level(long val, uint8_t min_val, uint8_t max_val)
+{
+    if (val < min_val) {
+        return min_val;
+    }
+    if (val > max_val) {
+        return max_val;
+    }
+    return (uint8_t)val;
+}
+
 uint8_t config_pct_to_u8(uint8_t pct)
 {
     if (pct >= 100) {
@@ -371,6 +382,8 @@ void config_init_defaults(void)
     cfg.led_r = 0;
     cfg.led_g = 0;
     cfg.led_b = 0;
+    cfg.mouse_speed = CONFIG_MOUSE_SPEED_DEFAULT;
+    cfg.mouse_wheel_sens = CONFIG_MOUSE_WHEEL_DEFAULT;
     cfg.screensaver_min = 0;
     cfg.screensaver_mode = CONFIG_SS_SIGNAL_OFF;
     cfg.protect_files = false;
@@ -536,6 +549,12 @@ static void parse_config_line(char *line)
         cfg.led_g = clamp_pct(strtol(val, NULL, 10));
     } else if (strcasecmp(key, "led_b") == 0) {
         cfg.led_b = clamp_pct(strtol(val, NULL, 10));
+    } else if (strcasecmp(key, "mouse_speed") == 0) {
+        cfg.mouse_speed = clamp_mouse_level(strtol(val, NULL, 10),
+                                            CONFIG_MOUSE_SPEED_MIN, CONFIG_MOUSE_SPEED_MAX);
+    } else if (strcasecmp(key, "mouse_wheel") == 0) {
+        cfg.mouse_wheel_sens = clamp_mouse_level(strtol(val, NULL, 10),
+                                                 CONFIG_MOUSE_WHEEL_MIN, CONFIG_MOUSE_WHEEL_MAX);
     } else if (strcasecmp(key, "screensaver_min") == 0) {
         if (strcasecmp(val, "off") == 0) {
             cfg.screensaver_min = 0;
@@ -600,9 +619,10 @@ bool config_load(void)
     }
 
     cfg_dirty = false;
-    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u ss=%u(%s) prot=%d pin=%s bg='%s' auto='%s'",
+    syslog(LOG_INFO, "config: loaded save=%s res=%s op=%u led=%u,%u,%u mouse=%u,%u ss=%u(%s) prot=%d pin=%s bg='%s' auto='%s'",
            config_save_type_key(cfg.default_save_idx), res_to_key(cfg.resolution),
            cfg.ui_opacity, cfg.led_r, cfg.led_g, cfg.led_b,
+           cfg.mouse_speed, cfg.mouse_wheel_sens,
            (unsigned)cfg.screensaver_min, ss_mode_to_key(cfg.screensaver_mode),
            cfg.protect_files ? 1 : 0, cfg.settings_pin[0] ? "set" : "off",
            cfg.background, cfg.autoboot);
@@ -629,6 +649,8 @@ bool config_save(void)
                        "led_r=%u\n"
                        "led_g=%u\n"
                        "led_b=%u\n"
+                       "mouse_speed=%u\n"
+                       "mouse_wheel=%u\n"
                        "screensaver_min=%u\n"
                        "screensaver_mode=%s\n"
                        "protect_files=%u\n"
@@ -642,6 +664,8 @@ bool config_save(void)
                        (unsigned)cfg.led_r,
                        (unsigned)cfg.led_g,
                        (unsigned)cfg.led_b,
+                       (unsigned)cfg.mouse_speed,
+                       (unsigned)cfg.mouse_wheel_sens,
                        (unsigned)cfg.screensaver_min,
                        ss_mode_to_key(cfg.screensaver_mode),
                        cfg.protect_files ? 1 : 0,
@@ -785,6 +809,24 @@ void config_set_led_rgb(uint8_t r_pct, uint8_t g_pct, uint8_t b_pct)
         cfg_dirty = true;
     }
     config_apply_led(r, g, b);
+}
+
+void config_set_mouse_speed(uint8_t speed)
+{
+    uint8_t clamped = clamp_mouse_level(speed, CONFIG_MOUSE_SPEED_MIN, CONFIG_MOUSE_SPEED_MAX);
+    if (cfg.mouse_speed != clamped) {
+        cfg.mouse_speed = clamped;
+        cfg_dirty = true;
+    }
+}
+
+void config_set_mouse_wheel_sens(uint8_t sens)
+{
+    uint8_t clamped = clamp_mouse_level(sens, CONFIG_MOUSE_WHEEL_MIN, CONFIG_MOUSE_WHEEL_MAX);
+    if (cfg.mouse_wheel_sens != clamped) {
+        cfg.mouse_wheel_sens = clamped;
+        cfg_dirty = true;
+    }
 }
 
 void config_set_screensaver_min(uint16_t minutes)

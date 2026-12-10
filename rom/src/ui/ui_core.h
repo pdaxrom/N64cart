@@ -11,6 +11,7 @@
 #include <libdragon.h>
 
 #include "core/keyboard.h"
+#include "core/mouse.h"
 
 #define UI_MAX_DIRTY_RECTS  24
 
@@ -33,6 +34,7 @@ typedef struct {
     uint32_t nav_hold_ms;
     int nav_repeat_count;
     kbd_event_t kbd;
+    mouse_state_t mouse;
 } ui_input_t;
 
 typedef struct {
@@ -65,6 +67,7 @@ void ui_surface_show_cached(display_context_t raw_disp, const surface_t *cached_
 
 /* Nonlinear acceleration step for sliders/opacity/brightness (1 -> 3 -> 5) */
 int ui_accel_step(const ui_input_t *in);
+bool ui_point_in_rect(int px, int py, int rx, int ry, int rw, int rh);
 
 /* Dirty-rect partial rendering API (double-buffer coherent) */
 void ui_dirty_all(void);

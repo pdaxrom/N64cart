@@ -602,6 +602,12 @@ static void show_controls_help(void)
         "{y}Tab or F2{w}         Context menu (Start)\n"
         "{y}F1 / F10 / F5{w}     Help / Settings / Hide UI\n"
         "{y}A-Z, 0-9 / Home,End{w} Jump in list, type in dialogs\n"
+        "\n"
+        "# N64 Mouse (any port)\n"
+        "{y}Left Click{w}        Select item / drag sliders\n"
+        "{y}Double Click{w}      Open folder or launch ROM\n"
+        "{y}Right Click{w}       Context menu / Back / Cancel\n"
+        "{y}Wheel / Middle{w}    Scroll lists / Settings\n"
         "---\n"
         "{d}Config file: /n64cart.cfg{w}\n";
 
@@ -644,7 +650,8 @@ void screen_browser_run(void)
         }
 
         if (hide_ui) {
-            if (in.pressed.c_left || in.pressed.b || in.pressed.a || in.pressed.start) {
+            if (in.pressed.c_left || in.pressed.b || in.pressed.a || in.pressed.start ||
+                    in.mouse.left_pressed || in.mouse.right_pressed) {
                 hide_ui = false;
                 ui_dirty_all();
             } else if (ui_dirty_is_view_pending()) {
@@ -668,6 +675,31 @@ void screen_browser_run(void)
 
         /* Handle list navigation (marks only 2 rows dirty when not paging!) */
         ui_list_handle_input_dirty(&list, &in, list_x, list_y, list_w, BROWSER_ROW_H);
+
+        /* Mouse click interactions in browser list */
+        bool mouse_open_sel = false;
+        bool mouse_open_menu = false;
+        if (in.mouse.left_pressed) {
+            int hit = ui_list_hit_test(&list, list_x, list_y, list_w, BROWSER_ROW_H,
+                                       in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                ui_list_select_dirty(&list, hit, list_x, list_y, list_w, BROWSER_ROW_H);
+                if (in.mouse.left_dblclick) {
+                    mouse_open_sel = true;
+                }
+            }
+        } else if (in.mouse.right_pressed) {
+            int hit = ui_list_hit_test(&list, list_x, list_y, list_w, BROWSER_ROW_H,
+                                       in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                ui_list_select_dirty(&list, hit, list_x, list_y, list_w, BROWSER_ROW_H);
+                mouse_open_menu = true;
+            } else if (romfs_mgr_dir_depth() > 0) {
+                in.pressed.b = 1;
+            }
+        } else if (in.mouse.middle_pressed) {
+            in.pressed.z = 1;
+        }
 
         /* Keyboard quick navigation: Home, End, and jump-by-first-letter */
         if (list.count > 0) {
@@ -741,13 +773,13 @@ void screen_browser_run(void)
 
         const file_entry_t *sel = romfs_mgr_file_at(list.selected);
 
-        if (in.pressed.a) {
+        if (in.pressed.a || mouse_open_sel) {
             launch_selected_file(sel, &list);
             ui_dirty_all();
             continue;
         }
 
-        if (in.pressed.start || in.pressed.c_down) {
+        if (in.pressed.start || in.pressed.c_down || mouse_open_menu) {
             open_context_menu(sel, &list);
             romfs_mgr_refresh();
             ui_list_set_count(&list, romfs_mgr_file_count());

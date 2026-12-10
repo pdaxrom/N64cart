@@ -148,7 +148,8 @@ static void msgbox_notice_modal(const char *title, const char *line1, const char
         if (reloaded) {
             ui_dirty_all();
         }
-        if (in.pressed.a || in.pressed.b || in.pressed.start) {
+        if (in.pressed.a || in.pressed.b || in.pressed.start ||
+                in.mouse.left_pressed || in.mouse.right_pressed) {
             ui_dirty_all();
             break;
         }
@@ -209,11 +210,11 @@ bool ui_msgbox_confirm(const char *title, const char *line1, const char *line2)
             ui_dirty_all();
             return false;
         }
-        if (in.pressed.a) {
+        if (in.pressed.a || in.mouse.left_pressed) {
             ui_dirty_all();
             return true;
         }
-        if (in.pressed.b) {
+        if (in.pressed.b || in.mouse.right_pressed) {
             ui_dirty_all();
             return false;
         }
@@ -275,23 +276,26 @@ void ui_msgbox_lines(const char *title, const char *const *lines, int line_count
         if (reloaded) {
             ui_dirty_all();
         }
-        if (in.pressed.a || in.pressed.b || in.pressed.start) {
+        if (in.pressed.a || in.pressed.b || in.pressed.start ||
+                in.mouse.left_pressed || in.mouse.right_pressed) {
             ui_dirty_all();
             break;
         }
         if (ui_dirty_is_view_pending()) {
             ui_frame_t frame;
             if (ui_render_begin(&frame)) {
-                ui_window_draw_root(frame.disp, &win);
+                if (frame.full_redraw) {
+                    ui_window_draw_root(frame.disp, &win);
 
-                int cx = ui_window_content_x(&win);
-                int cy = ui_window_content_y(&win) + 2;
-                int cw = ui_window_content_w(&win);
+                    int cx = ui_window_content_x(&win);
+                    int cy = ui_window_content_y(&win) + 2;
+                    int cw = ui_window_content_w(&win);
 
-                for (int i = 0; i < shown; i++) {
-                    if (lines[i]) {
-                        ui_draw_text_clipped(frame.disp, cx, cy + i * 11, cw, UI_FONT_H + 2, 0,
-                                             lines[i], UI_COL_TEXT);
+                    for (int i = 0; i < shown; i++) {
+                        if (lines[i]) {
+                            ui_draw_text_clipped(frame.disp, cx, cy + i * 11, cw, UI_FONT_H + 2, 0,
+                                                 lines[i], UI_COL_TEXT);
+                        }
                     }
                 }
 

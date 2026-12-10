@@ -173,11 +173,15 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
             ui_dirty_add(cx, cy, cw, 18);
         }
 
-        bool pad_pressed = (joypad_get_buttons_pressed(JOYPAD_PORT_1).raw != 0);
+        bool pad_pressed = (in.pressed.raw != 0 && in.kbd.key == KBD_KEY_NONE);
+        bool mouse_want_osk = (!show_osk &&
+                               (in.mouse.middle_pressed ||
+                                (in.mouse.left_pressed &&
+                                 ui_point_in_rect(in.mouse.x, in.mouse.y, cx, cy + 20, cw, 16))));
 
-        /* Adaptive OSK visibility: hide on physical keyboard input, show on gamepad input */
+        /* Adaptive OSK visibility: hide on physical keyboard input, show on gamepad or hint click */
         if (!show_osk) {
-            if (!keyboard_is_connected() || pad_pressed) {
+            if (!keyboard_is_connected() || pad_pressed || mouse_want_osk) {
                 show_osk = true;
                 build_window_layout(show_osk, title, count_str, &win, &cx, &cy, &cw);
                 cursor_on = true;
@@ -196,6 +200,23 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
         bool text_changed = false;
         bool cursor_moved = false;
         bool case_changed = false;
+
+        /* Mouse click inside text box positions cursor directly (both modes) */
+        if (in.mouse.left_pressed && ui_point_in_rect(in.mouse.x, in.mouse.y, cx, cy, cw, 18)) {
+            int rel_x = in.mouse.x - (cx + 4);
+            int char_col = (rel_x + (UI_FONT_W / 2)) / UI_FONT_W;
+            if (char_col < 0) {
+                char_col = 0;
+            }
+            size_t new_cur = view_start + (size_t)char_col;
+            if (new_cur > len) {
+                new_cur = len;
+            }
+            if (new_cur != cursor) {
+                cursor = new_cur;
+                cursor_moved = true;
+            }
+        }
 
         if (!show_osk) {
             /* Physical keyboard line editing mode */
@@ -314,6 +335,42 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
 
             int prev_row = row;
             int prev_col = col;
+            bool mouse_click_key = false;
+
+            if (in.mouse.right_pressed) {
+                in.pressed.b = 1;
+            }
+
+            if (in.mouse.moved || in.mouse.left_pressed) {
+                for (int r = 0; r < KB_CHAR_ROWS; r++) {
+                    for (int c = 0; c < KB_COLS; c++) {
+                        int kx = grid_x + c * (cell_w + gap_x);
+                        int ky = grid_y + r * (cell_h + gap_y);
+                        if (ui_point_in_rect(in.mouse.x, in.mouse.y, kx, ky, cell_w, cell_h)) {
+                            row = r;
+                            col = c;
+                            if (in.mouse.left_pressed) {
+                                mouse_click_key = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+                for (int a = 0; a < KB_ACT_COUNT; a++) {
+                    int ax = act_x0 + a * (act_w + act_gap);
+                    if (ui_point_in_rect(in.mouse.x, in.mouse.y, ax, act_y, act_w, cell_h)) {
+                        row = KB_CHAR_ROWS;
+                        col = a;
+                        if (in.mouse.left_pressed) {
+                            mouse_click_key = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (mouse_click_key) {
+                in.pressed.a = 1;
+            }
 
             if (in.nav_up) {
                 if (row == KB_CHAR_ROWS) {

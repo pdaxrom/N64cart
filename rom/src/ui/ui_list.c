@@ -83,6 +83,104 @@ void ui_list_select(ui_list_t *list, int index)
     reset_marquee(list);
 }
 
+int ui_list_hit_test(const ui_list_t *list, int vx, int vy, int vw, int row_h, int mx, int my)
+{
+    if (!list || list->count <= 0 || row_h <= 0) {
+        return -1;
+    }
+    bool show_scrollbar = list->count > list->visible_rows;
+    int content_w = vw - (show_scrollbar ? 6 : 0);
+    int rows = list->count - list->top;
+    if (rows > list->visible_rows) {
+        rows = list->visible_rows;
+    }
+    if (mx < vx || mx >= vx + content_w || my < vy || my >= vy + rows * row_h) {
+        return -1;
+    }
+    int r = (my - vy) / row_h;
+    int idx = list->top + r;
+    if (idx < 0 || idx >= list->count) {
+        return -1;
+    }
+    return idx;
+}
+
+int ui_list_hit_test_arrows(const ui_list_t *list, int idx, int vx, int vw, int mx,
+                            ui_list_row_cb_t row_cb, void *user_data)
+{
+    if (!list || !row_cb || idx < 0 || idx >= list->count) {
+        return 0;
+    }
+
+    char left_buf[96];
+    char right_buf[32];
+    uint32_t fg = UI_COL_TEXT;
+    left_buf[0] = '\0';
+    right_buf[0] = '\0';
+    row_cb(idx, left_buf, sizeof(left_buf), right_buf, sizeof(right_buf), &fg, user_data);
+
+    size_t rlen = strlen(right_buf);
+    if (rlen < 5 || right_buf[0] != '<' || right_buf[1] != ' ' ||
+            right_buf[rlen - 2] != ' ' || right_buf[rlen - 1] != '>') {
+        return 0;
+    }
+
+    bool show_scrollbar = list->count > list->visible_rows;
+    int content_w = vw - (show_scrollbar ? 6 : 0);
+    int right_x1 = vx + content_w - 2;
+    int right_w = (int)rlen * UI_FONT_W;
+    int right_x0 = right_x1 - right_w;
+    if (right_x0 < vx) {
+        right_x0 = vx;
+    }
+
+    int mid = (right_x0 + right_x1) / 2;
+    int left_end = right_x0 + UI_FONT_W * 2;
+    if (left_end > mid) {
+        left_end = mid;
+    }
+    int right_start = right_x1 - UI_FONT_W * 2;
+    if (right_start < mid) {
+        right_start = mid;
+    }
+
+    if (mx >= right_x0 - 4 && mx < left_end) {
+        return -1;
+    }
+    if (mx >= right_start && mx <= right_x1 + 4) {
+        return 1;
+    }
+    return 0;
+}
+
+bool ui_list_select_dirty(ui_list_t *list, int index, int vx, int vy, int vw, int row_h)
+{
+    if (!list || list->count <= 0) {
+        return false;
+    }
+    int prev_sel = list->selected;
+    int prev_top = list->top;
+    list->selected = index;
+    clamp_list(list);
+    if (list->selected == prev_sel && list->top == prev_top) {
+        return false;
+    }
+    reset_marquee(list);
+    if (list->top != prev_top) {
+        ui_dirty_add(vx, vy, vw, list->visible_rows * row_h);
+    } else {
+        int r_old = prev_sel - list->top;
+        int r_new = list->selected - list->top;
+        if (r_old >= 0 && r_old < list->visible_rows) {
+            ui_dirty_add(vx, vy + r_old * row_h, vw, row_h);
+        }
+        if (r_new >= 0 && r_new < list->visible_rows) {
+            ui_dirty_add(vx, vy + r_new * row_h, vw, row_h);
+        }
+    }
+    return true;
+}
+
 bool ui_list_handle_input(ui_list_t *list, const ui_input_t *input)
 {
     if (!list || !input || list->count <= 0) {
@@ -121,6 +219,36 @@ bool ui_list_handle_input(ui_list_t *list, const ui_input_t *input)
 bool ui_list_handle_input_dirty(ui_list_t *list, const ui_input_t *input,
                                 int vx, int vy, int vw, int row_h)
 {
+    if (!list || !input || list->count <= 0) {
+        return false;
+    }
+
+    /* Scrollbar click/drag */
+    if (list->count > list->visible_rows && input->mouse.left_down) {
+        int bar_h = list->visible_rows * row_h;
+        if (ui_point_in_rect(input->mouse.x, input->mouse.y, vx + vw - 7, vy, 9, bar_h)) {
+            int max_top = list->count - list->visible_rows;
+            int rel = input->mouse.y - vy;
+            if (rel < 0) {
+                rel = 0;
+            } else if (rel >= bar_h) {
+                rel = bar_h - 1;
+            }
+            int new_top = (bar_h > 1) ? (rel * max_top) / (bar_h - 1) : 0;
+            if (new_top != list->top) {
+                list->top = new_top;
+                if (list->selected < list->top) {
+                    list->selected = list->top;
+                } else if (list->selected >= list->top + list->visible_rows) {
+                    list->selected = list->top + list->visible_rows - 1;
+                }
+                reset_marquee(list);
+                ui_dirty_add(vx, vy, vw, bar_h);
+                return true;
+            }
+        }
+    }
+
     int prev_sel = list->selected;
     int prev_top = list->top;
     if (!ui_list_handle_input(list, input)) {

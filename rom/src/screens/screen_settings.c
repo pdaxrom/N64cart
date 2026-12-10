@@ -12,6 +12,7 @@
 #include "n64cart.h"
 #include "syslog.h"
 #include "core/config.h"
+#include "core/mouse.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/rtc_util.h"
@@ -37,6 +38,7 @@ enum {
     SET_AUTOBOOT_DELAY,
     SET_RTC_TIME,
     SET_LED_CTRL,
+    SET_MOUSE,
     SET_PROTECT_FILES,
     SET_SETTINGS_PIN,
     SET_SYSTEM_INFO,
@@ -119,10 +121,235 @@ typedef struct {
     bool has_expansion;
     bool has_led;
     bool has_rgb_led;
+    bool has_mouse;
     int items[SET_COUNT];
     int item_count;
     char rtc_str[24];
 } settings_state_t;
+
+enum {
+    MSET_POINTER_SPEED = 0,
+    MSET_WHEEL_SENS,
+    MSET_RESET_DEFAULT,
+    MSET_COUNT,
+};
+
+static void mouse_settings_row_cb(int index, char *left_buf, size_t left_size,
+                                  char *right_buf, size_t right_size,
+                                  uint32_t *fg_color, void *user_data)
+{
+    (void)user_data;
+    const manager_config_t *cfg = config_get();
+    *fg_color = UI_COL_TEXT;
+
+    switch (index) {
+    case MSET_POINTER_SPEED:
+        romfs_mgr_safe_copy(left_buf, left_size, "Pointer Speed");
+        snprintf(right_buf, right_size, "< %u >", (unsigned)cfg->mouse_speed);
+        break;
+    case MSET_WHEEL_SENS:
+        romfs_mgr_safe_copy(left_buf, left_size, "Wheel Sensitivity");
+        snprintf(right_buf, right_size, "< %u >", (unsigned)cfg->mouse_wheel_sens);
+        break;
+    case MSET_RESET_DEFAULT:
+        romfs_mgr_safe_copy(left_buf, left_size, "Reset to Default");
+        snprintf(right_buf, right_size, "%u / %u",
+                 (unsigned)CONFIG_MOUSE_SPEED_DEFAULT,
+                 (unsigned)CONFIG_MOUSE_WHEEL_DEFAULT);
+        if (cfg->mouse_speed == CONFIG_MOUSE_SPEED_DEFAULT &&
+                cfg->mouse_wheel_sens == CONFIG_MOUSE_WHEEL_DEFAULT) {
+            *fg_color = UI_COL_TEXT_DIM;
+        }
+        break;
+    }
+}
+
+static const char *mouse_settings_hint(int selected)
+{
+    switch (selected) {
+    case MSET_POINTER_SPEED:
+        return "Cursor movement speed (1=slow, 10=fast)";
+    case MSET_WHEEL_SENS:
+        return "Scroll wheel sensitivity (1=slow, 10=fast)";
+    case MSET_RESET_DEFAULT:
+        return "Restore default pointer & wheel values";
+    default:
+        return "";
+    }
+}
+
+static void open_mouse_settings_submenu(void)
+{
+    manager_config_t orig_snapshot = *config_get();
+    bool orig_dirty = config_is_dirty();
+    uint8_t orig_speed = orig_snapshot.mouse_speed;
+    uint8_t orig_wheel = orig_snapshot.mouse_wheel_sens;
+    bool prev_mod = false;
+    bool keep_changes = true;
+
+    ui_window_t win = {
+        .x = 24,
+        .y = 54,
+        .w = 272,
+        .h = 132,
+        .title = "Mouse Settings",
+        .title_right = NULL,
+        .footer = "L/R:Adj A:Step B:Done Z:Cancel",
+    };
+
+    int cx = ui_window_content_x(&win);
+    int cy = ui_window_content_y(&win) + 6;
+    int cw = ui_window_content_w(&win);
+    int hint_y = win.y + win.h - 29;
+
+    ui_list_t list;
+    ui_list_init(&list, MSET_COUNT, MSET_COUNT);
+
+    ui_dirty_all();
+
+    while (1) {
+        ui_input_t in;
+        bool reloaded = false;
+        ui_poll_events(&in, &reloaded);
+        if (reloaded) {
+            ui_dirty_all();
+        }
+
+        if (in.pressed.z) {
+            keep_changes = false;
+            break;
+        }
+        if (in.pressed.b || in.mouse.right_pressed) {
+            keep_changes = true;
+            break;
+        }
+
+        int mouse_arrow = 0;
+        bool mouse_step = false;
+        if (in.mouse.left_pressed) {
+            int hit = ui_list_hit_test(&list, cx, cy, cw, SETTINGS_ROW_H, in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                bool was_sel = (hit == list.selected);
+                if (ui_list_select_dirty(&list, hit, cx, cy, cw, SETTINGS_ROW_H)) {
+                    ui_dirty_add(cx, hint_y - 1, cw, 11);
+                }
+                mouse_arrow = ui_list_hit_test_arrows(&list, hit, cx, cw, in.mouse.x,
+                                                      mouse_settings_row_cb, NULL);
+                if (mouse_arrow == 0 && (was_sel || in.mouse.left_dblclick)) {
+                    mouse_step = true;
+                }
+            }
+        }
+
+        if (ui_list_handle_input_dirty(&list, &in, cx, cy, cw, SETTINGS_ROW_H)) {
+            ui_dirty_add(cx, hint_y - 1, cw, 11);
+        }
+
+        int dir = mouse_arrow;
+        if (in.nav_left) {
+            dir = -1;
+        } else if (in.nav_right) {
+            dir = 1;
+        }
+
+        const manager_config_t *cfg = config_get();
+        if (dir != 0) {
+            if (list.selected == MSET_POINTER_SPEED) {
+                int next = (int)cfg->mouse_speed + dir;
+                if (next < CONFIG_MOUSE_SPEED_MIN) {
+                    next = CONFIG_MOUSE_SPEED_MIN;
+                } else if (next > CONFIG_MOUSE_SPEED_MAX) {
+                    next = CONFIG_MOUSE_SPEED_MAX;
+                }
+                if (next != cfg->mouse_speed) {
+                    config_set_mouse_speed((uint8_t)next);
+                    ui_dirty_add(cx, cy + MSET_POINTER_SPEED * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                    ui_dirty_add(cx, cy + MSET_RESET_DEFAULT * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                }
+            } else if (list.selected == MSET_WHEEL_SENS) {
+                int next = (int)cfg->mouse_wheel_sens + dir;
+                if (next < CONFIG_MOUSE_WHEEL_MIN) {
+                    next = CONFIG_MOUSE_WHEEL_MIN;
+                } else if (next > CONFIG_MOUSE_WHEEL_MAX) {
+                    next = CONFIG_MOUSE_WHEEL_MAX;
+                }
+                if (next != cfg->mouse_wheel_sens) {
+                    config_set_mouse_wheel_sens((uint8_t)next);
+                    ui_dirty_add(cx, cy + MSET_WHEEL_SENS * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                    ui_dirty_add(cx, cy + MSET_RESET_DEFAULT * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                }
+            }
+        }
+
+        if (in.pressed.a || mouse_step) {
+            cfg = config_get();
+            if (list.selected == MSET_POINTER_SPEED) {
+                int next = (int)cfg->mouse_speed + 1;
+                if (next > CONFIG_MOUSE_SPEED_MAX) {
+                    next = CONFIG_MOUSE_SPEED_MIN;
+                }
+                config_set_mouse_speed((uint8_t)next);
+                ui_dirty_add(cx, cy + MSET_POINTER_SPEED * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                ui_dirty_add(cx, cy + MSET_RESET_DEFAULT * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+            } else if (list.selected == MSET_WHEEL_SENS) {
+                int next = (int)cfg->mouse_wheel_sens + 1;
+                if (next > CONFIG_MOUSE_WHEEL_MAX) {
+                    next = CONFIG_MOUSE_WHEEL_MIN;
+                }
+                config_set_mouse_wheel_sens((uint8_t)next);
+                ui_dirty_add(cx, cy + MSET_WHEEL_SENS * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+                ui_dirty_add(cx, cy + MSET_RESET_DEFAULT * SETTINGS_ROW_H, cw, SETTINGS_ROW_H);
+            } else if (list.selected == MSET_RESET_DEFAULT) {
+                config_set_mouse_speed(CONFIG_MOUSE_SPEED_DEFAULT);
+                config_set_mouse_wheel_sens(CONFIG_MOUSE_WHEEL_DEFAULT);
+                ui_dirty_add(cx, cy, cw, MSET_COUNT * SETTINGS_ROW_H);
+            }
+        }
+
+        cfg = config_get();
+        bool cur_mod = (cfg->mouse_speed != orig_speed) || (cfg->mouse_wheel_sens != orig_wheel);
+        win.title_right = cur_mod ? "*Modified" : NULL;
+        if (cur_mod != prev_mod) {
+            prev_mod = cur_mod;
+            ui_dirty_add(win.x + win.w - 96, win.y + 1, 95, 16);
+        }
+
+        if (ui_dirty_is_view_pending()) {
+            ui_frame_t frame;
+            if (ui_render_begin(&frame)) {
+                if (frame.full_redraw) {
+                    ui_window_draw_root(frame.disp, &win);
+                    ui_draw_box(frame.disp, win.x + 6, hint_y - 4, win.w - 12, 1, UI_COL_DIVIDER);
+                } else if (ui_render_rect_dirty(&frame, win.x + win.w - 96, win.y + 1, 95, 16)) {
+                    ui_window_redraw_title_right(frame.disp, &win, 96);
+                }
+
+                ui_list_draw_partial(&frame, &win, &list, cx, cy, cw, SETTINGS_ROW_H,
+                                     mouse_settings_row_cb, NULL);
+
+                if (ui_render_rect_dirty(&frame, cx, hint_y - 1, cw, 11)) {
+                    const char *hint_str = mouse_settings_hint(list.selected);
+                    if (!frame.full_redraw) {
+                        ui_window_clear_rect(frame.disp, &win, cx, hint_y - 1, cw, 11);
+                    }
+                    ui_draw_text_centered(frame.disp, cx, cw, hint_y, hint_str, UI_COL_TEXT_DIM);
+                }
+
+                ui_render_end(&frame);
+            }
+        }
+    }
+
+    if (!keep_changes) {
+        if (!orig_dirty) {
+            config_restore(&orig_snapshot);
+        } else {
+            config_set_mouse_speed(orig_speed);
+            config_set_mouse_wheel_sens(orig_wheel);
+        }
+    }
+    ui_dirty_all();
+}
 
 static void led_preview_cb(uint8_t r, uint8_t g, uint8_t b, void *user_data)
 {
@@ -300,6 +527,15 @@ static void settings_row_cb(int index, char *left_buf, size_t left_size,
             }
         }
         break;
+    case SET_MOUSE:
+        romfs_mgr_safe_copy(left_buf, left_size, "Mouse Settings");
+        if (st->has_mouse) {
+            romfs_mgr_safe_copy(right_buf, right_size, "Open >");
+        } else {
+            romfs_mgr_safe_copy(right_buf, right_size, "No Mouse");
+            *fg_color = UI_COL_TEXT_DIM;
+        }
+        break;
     case SET_PROTECT_FILES:
         romfs_mgr_safe_copy(left_buf, left_size, "Protect Files");
         snprintf(right_buf, right_size, "< %s >", cfg->protect_files ? "On" : "Off");
@@ -359,6 +595,8 @@ static const char *hint_for_item(int item_id, const settings_state_t *st)
         return "Press A to edit cart RTC clock";
     case SET_LED_CTRL:
         return st->has_rgb_led ? "Press A to adjust R/G/B (0-100%)" : "Toggle cartridge status LED";
+    case SET_MOUSE:
+        return st->has_mouse ? "Pointer speed and wheel sensitivity" : "Connect N64 mouse to configure";
     case SET_PROTECT_FILES:
         return "Block rename, delete, mkdir & menu edits";
     case SET_SETTINGS_PIN:
@@ -402,6 +640,7 @@ void screen_settings_open(void)
     st.has_expansion = is_memory_expanded();
     st.has_led = n64cart_has_led();
     st.has_rgb_led = n64cart_has_rgb_led();
+    st.has_mouse = mouse_is_connected();
     st.item_count = 0;
     for (int i = 0; i < SET_COUNT; i++) {
         if (i == SET_LED_CTRL && !st.has_led) {
@@ -453,9 +692,26 @@ void screen_settings_open(void)
             save_on_exit = false;
             break;
         }
-        if (in.pressed.b) {
+        if (in.pressed.b || in.mouse.right_pressed) {
             save_on_exit = true;
             break;
+        }
+
+        int mouse_arrow = 0;
+        if (in.mouse.left_pressed) {
+            int hit = ui_list_hit_test(&list, cx, cy, cw, SETTINGS_ROW_H, in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                bool was_sel = (hit == list.selected);
+                if (ui_list_select_dirty(&list, hit, cx, cy, cw, SETTINGS_ROW_H)) {
+                    hint_marquee_reset(&hint_marquee, list.selected);
+                    ui_dirty_add(cx, hint_y - 1, cw, 11);
+                }
+                mouse_arrow = ui_list_hit_test_arrows(&list, hit, cx, cw, in.mouse.x,
+                                                      settings_row_cb, &st);
+                if (mouse_arrow == 0 && (was_sel || in.mouse.left_dblclick)) {
+                    in.pressed.a = 1;
+                }
+            }
         }
 
         if (ui_list_handle_input_dirty(&list, &in, cx, cy, cw, SETTINGS_ROW_H)) {
@@ -463,7 +719,7 @@ void screen_settings_open(void)
             ui_dirty_add(cx, hint_y - 1, cw, 11);
         }
 
-        int dir = 0;
+        int dir = mouse_arrow;
         if (in.nav_left) {
             dir = -1;
         } else if (in.nav_right) {
@@ -487,7 +743,7 @@ void screen_settings_open(void)
                 settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_RESOLUTION);
                 break;
             case SET_UI_OPACITY: {
-                int step = ui_accel_step(&in);
+                int step = (mouse_arrow != 0) ? 5 : ui_accel_step(&in);
                 int next = (int)cfg->ui_opacity + dir * step;
                 if (next < 0) {
                     next = 0;
@@ -641,6 +897,12 @@ void screen_settings_open(void)
                     ui_dirty_all();
                 }
                 break;
+            case SET_MOUSE:
+                if (st.has_mouse) {
+                    open_mouse_settings_submenu();
+                    ui_dirty_all();
+                }
+                break;
             case SET_PROTECT_FILES:
                 config_set_protect_files(!cfg->protect_files);
                 settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_PROTECT_FILES);
@@ -674,6 +936,17 @@ void screen_settings_open(void)
                 show_system_info();
                 ui_dirty_all();
                 break;
+            }
+        }
+
+        /* Live hot-plug tracking for Mouse Settings item */
+        bool now_mouse = mouse_is_connected();
+        if (now_mouse != st.has_mouse) {
+            st.has_mouse = now_mouse;
+            settings_mark_item_dirty(&st, &list, cx, cy, cw, SET_MOUSE);
+            if (sel_item == SET_MOUSE) {
+                hint_marquee_reset(&hint_marquee, list.selected);
+                ui_dirty_add(cx, hint_y - 1, cw, 11);
             }
         }
 

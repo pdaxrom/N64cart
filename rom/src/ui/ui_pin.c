@@ -52,6 +52,30 @@ bool ui_pin_input(const char *title, const char *prompt, char pin_out[5], bool m
             ui_dirty_all();
         }
 
+        if (in.mouse.left_pressed) {
+            for (int i = 0; i < 4; i++) {
+                int bx = start_x + i * (box_w + gap);
+                if (ui_point_in_rect(in.mouse.x, in.mouse.y, bx, box_y - 11, box_w, box_h + 22)) {
+                    if (pos != i) {
+                        pos = i;
+                        ui_dirty_add(cx, box_y - 11, cw, box_h + 22);
+                    } else if (in.mouse.y < box_y) {
+                        in.nav_up = true;
+                    } else if (in.mouse.y >= box_y + box_h) {
+                        in.nav_down = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if (in.mouse.right_pressed) {
+            ui_dirty_all();
+            return false;
+        }
+        if (in.mouse.middle_pressed) {
+            in.pressed.a = 1;
+        }
+
         if (in.kbd.key == KBD_KEY_BACKSPACE) {
             in.pressed.b = 0;
             if (pos > 0) {

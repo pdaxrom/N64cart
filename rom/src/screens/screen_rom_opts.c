@@ -260,7 +260,7 @@ bool screen_rom_opts_open(const char *rom_path)
             save_on_exit = false;
             break;
         }
-        if (in.pressed.b) {
+        if (in.pressed.b || in.mouse.right_pressed) {
             save_on_exit = true;
             break;
         }
@@ -269,7 +269,24 @@ bool screen_rom_opts_open(const char *rom_path)
             ui_dirty_add(cx, hint_y - 1, cw, 11);
         }
 
-        int dir = 0;
+        int mouse_arrow = 0;
+        bool mouse_activate = false;
+        if (in.mouse.left_pressed) {
+            int hit = ui_list_hit_test(&list, cx, cy, cw, ROM_OPTS_ROW_H, in.mouse.x, in.mouse.y);
+            if (hit >= 0) {
+                bool was_sel = (hit == list.selected);
+                if (ui_list_select_dirty(&list, hit, cx, cy, cw, ROM_OPTS_ROW_H)) {
+                    ui_dirty_add(cx, hint_y - 1, cw, 11);
+                }
+                mouse_arrow = ui_list_hit_test_arrows(&list, hit, cx, cw, in.mouse.x,
+                                                      rom_opts_row_cb, &st);
+                if (mouse_arrow == 0 && (was_sel || in.mouse.left_dblclick)) {
+                    mouse_activate = true;
+                }
+            }
+        }
+
+        int dir = mouse_arrow;
         if (in.nav_left) {
             dir = -1;
         } else if (in.nav_right) {
@@ -289,7 +306,7 @@ bool screen_rom_opts_open(const char *rom_path)
             }
         }
 
-        if (in.pressed.a) {
+        if (in.pressed.a || mouse_activate) {
             if (list.selected == ROPT_SAVE_TYPE) {
                 st.save_idx = (st.save_idx + 1) % SAVE_CHOICE_COUNT;
                 ui_dirty_add(cx, cy + ROPT_SAVE_TYPE * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);

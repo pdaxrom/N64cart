@@ -270,13 +270,23 @@ static void textbox_run(const char *title, const char *text, bool parse_markup)
             ui_dirty_all();
         }
 
-        if (in.pressed.b || in.pressed.start || (parse_markup && (in.pressed.a || in.pressed.c_up))) {
+        if (in.pressed.b || in.pressed.start || in.mouse.right_pressed ||
+                (parse_markup && (in.pressed.a || in.pressed.c_up))) {
             ui_dirty_all();
             break;
         }
 
         int prev_top = top;
-        if (in.nav_up) {
+        if (max_top > 0 && in.mouse.left_down &&
+                ui_point_in_rect(in.mouse.x, in.mouse.y, cx + cw - 7, cy, 9, bar_h)) {
+            int rel = in.mouse.y - cy;
+            if (rel < 0) {
+                rel = 0;
+            } else if (rel >= bar_h) {
+                rel = bar_h - 1;
+            }
+            top = (bar_h > 1) ? (rel * max_top) / (bar_h - 1) : 0;
+        } else if (in.nav_up) {
             if (top > 0) {
                 top--;
             }

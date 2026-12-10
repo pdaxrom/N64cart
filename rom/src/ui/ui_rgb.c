@@ -90,14 +90,14 @@ bool ui_rgb_edit(const char *title, uint8_t *r, uint8_t *g, uint8_t *b,
             ui_dirty_all();
         }
 
-        if (in.pressed.b) {
+        if (in.pressed.b || in.mouse.right_pressed) {
             if (on_change) {
                 on_change(orig[0], orig[1], orig[2], user_data);
             }
             ui_dirty_all();
             return false;
         }
-        if (in.pressed.a || in.pressed.start) {
+        if (in.pressed.a || in.pressed.start || in.mouse.middle_pressed) {
             *r = cur[0];
             *g = cur[1];
             *b = cur[2];
@@ -106,6 +106,40 @@ bool ui_rgb_edit(const char *title, uint8_t *r, uint8_t *g, uint8_t *b,
         }
 
         bool changed = false;
+
+        /* Mouse click/drag directly on R/G/B sliders */
+        if (in.mouse.left_down) {
+            int bar_x = cx + 54;
+            int bar_w = cw - 98;
+            for (int i = 0; i < 3; i++) {
+                int ry = cy + i * 24 - 3;
+                if (ui_point_in_rect(in.mouse.x, in.mouse.y, cx - 2, ry, cw + 4, 20)) {
+                    if (sel != i) {
+                        int prev = sel;
+                        sel = i;
+                        ui_dirty_add(cx - 2, cy + prev * 24 - 3, cw + 4, 20);
+                        ui_dirty_add(cx - 2, cy + sel * 24 - 3, cw + 4, 20);
+                    }
+                    if (bar_w > 1 && in.mouse.x >= bar_x - 4 && in.mouse.x <= bar_x + bar_w + 4) {
+                        int rel = in.mouse.x - bar_x;
+                        if (rel < 0) {
+                            rel = 0;
+                        } else if (rel > bar_w) {
+                            rel = bar_w;
+                        }
+                        uint8_t nv = (uint8_t)((rel * 100 + bar_w / 2) / bar_w);
+                        if (nv != cur[i]) {
+                            cur[i] = nv;
+                            changed = true;
+                            ui_dirty_add(cx - 2, cy + i * 24 - 3, cw + 4, 20);
+                            ui_dirty_add(cx + 70, sw_y, cw - 70, 16);
+                            ui_dirty_add(win.x + win.w - 72, win.y + 1, 71, 16);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         if (in.nav_up) {
             int prev = sel;
             sel = (sel + 2) % 3;

@@ -100,11 +100,22 @@ bool ui_datetime_edit(rtc_tm_t *tm)
             ui_dirty_all();
         }
 
-        if (in.pressed.b) {
+        if (in.mouse.left_pressed) {
+            for (int i = 0; i < 6; i++) {
+                if (ui_point_in_rect(in.mouse.x, in.mouse.y, field_x[i], y_lbl - 2, field_w[i], 32)) {
+                    if (field != i) {
+                        field = i;
+                        ui_dirty_add(cx, y_lbl - 2, cw, 38);
+                    }
+                    break;
+                }
+            }
+        }
+        if (in.pressed.b || in.mouse.right_pressed) {
             ui_dirty_all();
             return false;
         }
-        if (in.pressed.a || in.pressed.start) {
+        if (in.pressed.a || in.pressed.start || in.mouse.middle_pressed) {
             ui_dirty_all();
             return true;
         }
