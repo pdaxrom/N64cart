@@ -6,11 +6,11 @@
 
 #include "hardware/regs/io_qspi.h"
 #include "hardware/regs/pads_qspi.h"
+#include "hardware/structs/pads_qspi.h"
 #include "hardware/structs/ssi.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "hardware/resets.h"
 #include "hardware/structs/ioqspi.h"
-#include "hardware/structs/pads_qspi.h"
 
 #if defined(DISABLE_FLASH_ADDR_32) && (DISABLE_FLASH_ADDR_32 == 1)
 #define ADDR_L (8)
@@ -66,6 +66,39 @@ static void xflash_do_cmd(uint8_t cmd, const uint8_t * txbuf, uint8_t * rxbuf, s
     flash_cs_force(0);
     ssi_hw->dr0 = cmd;
     xflash_put_get(txbuf, rxbuf, count, 1);
+}
+
+void flash_exit_xip_spi_mode(void)
+{
+    uint32_t saved_pads[6];
+    for (int i = 0; i < 6; i++) {
+        saved_pads[i] = pads_qspi_hw->io[i];
+    }
+
+    rom_connect_internal_flash_fn connect_internal_flash =
+        (rom_connect_internal_flash_fn)rom_func_lookup_inline(ROM_FUNC_CONNECT_INTERNAL_FLASH);
+    rom_flash_exit_xip_fn flash_exit_xip =
+        (rom_flash_exit_xip_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_EXIT_XIP);
+    connect_internal_flash();
+    flash_exit_xip();
+
+    for (int i = 0; i < 6; i++) {
+        pads_qspi_hw->io[i] = saved_pads[i];
+    }
+
+    flash_spi_mode();
+}
+
+void flash_read_jedec_id(uint8_t *mf, uint16_t *id)
+{
+    uint8_t rxbuf[3];
+    xflash_do_cmd(0x9f, NULL, rxbuf, 3);
+    if (mf) {
+        *mf = rxbuf[0];
+    }
+    if (id) {
+        *id = (uint16_t)((rxbuf[1] << 8) | rxbuf[2]);
+    }
 }
 
 void flash_spi_mode(void)

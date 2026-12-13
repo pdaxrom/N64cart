@@ -11,8 +11,8 @@
 #include "cart_sys.h"
 #include "flashrom.h"
 #include "hardware/clocks.h"
-#include "hardware/flash.h"
 #include "hardware/gpio.h"
+#include "hardware/sync.h"
 #include "hardware/vreg.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "n64.h"
@@ -40,6 +40,7 @@ static const struct flash_chip flash_chip[] = {
 
 static const struct flash_chip *used_flash_chip;
 static bool flash_in_quad_mode = false;
+static volatile bool core1_rom_ready = false;
 
 // #define DEBUG_FS 1
 
@@ -99,19 +100,10 @@ static void flash_ls()
 
 static void setup_sysconfig(void)
 {
-    uint8_t txbuf[4];
-    uint8_t rxbuf[4];
+    uint8_t mf = 0;
+    uint16_t id = 0;
 
-    txbuf[0] = 0x9f;
-
-    //    cart_printf("Detect ROM chip\n");
-
-    flash_do_cmd(txbuf, rxbuf, 4);
-
-    //    cart_printf("Flash jedec id %02X %02X %02X\n", rxbuf[1], rxbuf[2], rxbuf[3]);
-
-    uint8_t mf = rxbuf[1];
-    uint16_t id = (rxbuf[2] << 8) | rxbuf[3];
+    flash_read_jedec_id(&mf, &id);
 
     used_flash_chip = NULL;
     for (int i = 0; i < sizeof(flash_chip) / sizeof(struct flash_chip); i++) {
@@ -144,6 +136,14 @@ void n64_pi_restart(void)
     multicore_launch_core1(n64_pi);
 }
 
+void wait_core1_rom_ready(void)
+{
+    while (!core1_rom_ready) {
+        tight_loop_contents();
+    }
+    __dmb();
+}
+
 static bool boot_load_manager_rom(void)
 {
     uint32_t rom_size = (uint32_t)used_flash_chip->rom_size * ROMFS_MB;
@@ -166,21 +166,31 @@ static bool boot_load_manager_rom(void)
         return false;
     }
 
-    /* Scan flash_list 64-byte entry at a time, stopping immediately on match */
+    /* Scan flash_list in 512-byte (8-entry) bursts, stopping immediately on match */
+    romfs_entry batch[8];
     romfs_entry entry;
     bool found = false;
     uint32_t total_entries = flash_list_size / sizeof(romfs_entry);
-    for (uint32_t i = 0; i < total_entries; i++) {
-        flash_quad_read(aligned_start + i * sizeof(romfs_entry), (uint8_t *)&entry, sizeof(entry));
-        if (entry.name[0] == ROMFS_EMPTY_ENTRY || entry.name[0] == ROMFS_DELETED_ENTRY) {
-            continue;
+    for (uint32_t base = 0; base < total_entries && !found; base += 8) {
+        uint32_t chunk = total_entries - base;
+        if (chunk > 8) {
+            chunk = 8;
         }
-        if (entry.attr.names.parent != ROMFS_ROOT_DIR_ID || entry.attr.names.type == ROMFS_TYPE_DIR) {
-            continue;
-        }
-        if (strncmp("n64cart-manager.z64", entry.name, ROMFS_MAX_NAME_LEN - 1) == 0) {
-            found = true;
-            break;
+        flash_quad_read(aligned_start + base * sizeof(romfs_entry),
+                        (uint8_t *)batch, chunk * sizeof(romfs_entry));
+        for (uint32_t j = 0; j < chunk; j++) {
+            if (batch[j].name[0] == ROMFS_EMPTY_ENTRY || batch[j].name[0] == ROMFS_DELETED_ENTRY) {
+                continue;
+            }
+            if (batch[j].attr.names.parent != ROMFS_ROOT_DIR_ID ||
+                    batch[j].attr.names.type == ROMFS_TYPE_DIR) {
+                continue;
+            }
+            if (strncmp("n64cart-manager.z64", batch[j].name, ROMFS_MAX_NAME_LEN - 1) == 0) {
+                entry = batch[j];
+                found = true;
+                break;
+            }
         }
     }
 
@@ -192,8 +202,6 @@ static bool boot_load_manager_rom(void)
     if (num_sectors > 16384) {
         return false;
     }
-
-    memset(pi_rom_lookup, 0, 16384 * sizeof(uint16_t));
 
     /* Follow the file's sector chain via a 256-byte (128-entry) cached window of flash_map */
     uint32_t map_base = aligned_start + flash_list_size;
@@ -234,8 +242,26 @@ static bool boot_load_manager_rom(void)
         sector = next;
     }
 
+    if (num_sectors < 16384) {
+        memset(&pi_rom_lookup[num_sectors], 0, (16384 - num_sectors) * sizeof(uint16_t));
+    }
+
     backup_rom_lookup();
     return true;
+}
+
+static void core1_boot_and_pi(void)
+{
+    bool ok = boot_load_manager_rom();
+    __dmb();
+    core1_rom_ready = true;
+    if (!ok) {
+        memset(pi_rom_lookup, 0, 16384 * sizeof(uint16_t));
+        while (true) {
+            tight_loop_contents();
+        }
+    }
+    n64_pi();
 }
 
 int main(void)
@@ -266,6 +292,10 @@ int main(void)
     gpio_set_dir(N64_INT, GPIO_OUT);
 #endif
 
+    // disable XIP cache SRAM and exit XIP once without re-running boot2
+    hw_clear_bits(&xip_ctrl_hw->ctrl, XIP_CTRL_EN_BITS);
+    flash_exit_xip_spi_mode();
+
     setup_sysconfig();
 
     cart_uart_init(115200);
@@ -290,33 +320,23 @@ int main(void)
     show_sysinfo();
 #endif
 
-    n64_rtc_init();
-    usbd_start();
-
-    // disable XIP cache SRAM
-    hw_clear_bits(&xip_ctrl_hw->ctrl, XIP_CTRL_EN_BITS);
-
     flash_quad_gpio_init();
-
-    flash_quad_exit_cont_read_mode();
-    flash_spi_mode();
     flash_config();
-
     cic_init();
 
     flash_quad_cont_read_mode();
     flash_in_quad_mode = true;
 
-    if (!boot_load_manager_rom()) {
-        cart_puts("Cannot load n64cart-manager.z64!\n");
-        while (true) {
-            tight_loop_contents();
-        }
-    }
-
-    multicore_launch_core1(n64_pi);
-
+    n64_rtc_init();
     si_main();
+
+    /* Load manager ROM lookup table on Core 1 in parallel so Core 0 enters
+     * CIC immediately well before N64_COLD_RESET rises on cold power-on. */
+    core1_rom_ready = false;
+    __dmb();
+    multicore_launch_core1(core1_boot_and_pi);
+
+    usbd_start();
 
     /* Non-blocking push into 32-byte UART TX FIFO (<= 30 bytes) */
     cart_printf("N64cart %d.%d %s %luus\n", FIRMWARE_VERSION / 256, FIRMWARE_VERSION % 256,

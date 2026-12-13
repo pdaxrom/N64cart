@@ -23,6 +23,10 @@ void inline flash_cs_force(bool high)
                         IO_QSPI_GPIO_QSPI_SS_CTRL_OUTOVER_BITS);
 }
 
+void flash_exit_xip_spi_mode(void);
+
+void flash_read_jedec_id(uint8_t *mf, uint16_t *id);
+
 void flash_spi_mode(void);
 
 void flash_config(void);

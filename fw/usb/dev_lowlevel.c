@@ -860,6 +860,7 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
         } else if (req->type == FLASH_SPI_MODE || req->type == FLASH_QUAD_MODE || req->type == BOOTLOADER_MODE
                    || req->type == CART_REBOOT) {
             if (req->type == FLASH_SPI_MODE) {
+                wait_core1_rom_ready();
                 flash_quad_exit_cont_read_mode();
                 flash_spi_mode();
             } else if (req->type == FLASH_QUAD_MODE) {
