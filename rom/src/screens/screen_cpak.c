@@ -743,6 +743,13 @@ void screen_cpak_open(void)
     cpak_state_t st;
     cpak_probe_state(&st, initial_port);
 
+    enum { CPAK_F_RUN = 1, CPAK_F_BACK = 2 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Port", 0, NULL, NULL },
+        { "A:Run", CPAK_F_RUN, NULL, NULL },
+        { "B:Back", CPAK_F_BACK, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 16,
         .y = 14,
@@ -750,7 +757,9 @@ void screen_cpak_open(void)
         .h = 212,
         .title = "Controller Pak",
         .title_right = NULL,
-        .footer = "L/R:Port A:Run B:Back",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 3,
     };
 
     int cx = ui_window_content_x(&win);
@@ -778,6 +787,13 @@ void screen_cpak_open(void)
         if (now_conn != st.connected || now_acc != st.acc_type) {
             cpak_probe_state(&st, st.port);
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == CPAK_F_RUN) {
+            in.pressed.a = 1;
+        } else if (fbtn == CPAK_F_BACK) {
+            in.pressed.b = 1;
         }
 
         if (in.pressed.b || in.pressed.z || in.mouse.right_pressed) {

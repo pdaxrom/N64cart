@@ -123,3 +123,5 @@ bool config_get_rom_opt(const char *path, rom_opt_t *out);
 bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode);
 void config_rename_rom_opt(const char *old_path, const char *new_path);
 void config_remove_rom_opt(const char *path);
+void config_rename_path_prefix(const char *old_path, const char *new_path);
+void config_remove_path_prefix(const char *path, bool *bg_affected_out);

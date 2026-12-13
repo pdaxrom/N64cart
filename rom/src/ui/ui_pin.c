@@ -20,6 +20,14 @@ bool ui_pin_input(const char *title, const char *prompt, char pin_out[5], bool m
     int digits[4] = { 0, 0, 0, 0 };
     int pos = 0;
 
+    enum { PIN_ACT_OK = 1, PIN_ACT_CANCEL = 2 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Pos", 0, NULL, NULL },
+        { "U/D:Dig", 0, NULL, NULL },
+        { "A:OK", PIN_ACT_OK, NULL, NULL },
+        { "B:Can", PIN_ACT_CANCEL, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 44,
         .y = 66,
@@ -27,7 +35,9 @@ bool ui_pin_input(const char *title, const char *prompt, char pin_out[5], bool m
         .h = 108,
         .title = title ? title : "PIN Code",
         .title_right = NULL,
-        .footer = "L/R:Pos U/D:Dig A:OK B:Can",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 4,
     };
 
     int cx = ui_window_content_x(&win);
@@ -50,6 +60,13 @@ bool ui_pin_input(const char *title, const char *prompt, char pin_out[5], bool m
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == PIN_ACT_OK) {
+            in.pressed.a = 1;
+        } else if (fbtn == PIN_ACT_CANCEL) {
+            in.pressed.b = 1;
         }
 
         if (in.mouse.left_pressed) {

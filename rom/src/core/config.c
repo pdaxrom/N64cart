@@ -960,3 +960,96 @@ void config_remove_rom_opt(const char *path)
         }
     }
 }
+
+static bool path_matches_prefix(const char *path, const char *prefix)
+{
+    if (!path || !prefix || prefix[0] == '\0') {
+        return false;
+    }
+    size_t plen = strlen(prefix);
+    if (strncmp(path, prefix, plen) != 0) {
+        return false;
+    }
+    return path[plen] == '\0' || path[plen] == '/';
+}
+
+static void rewrite_path_prefix(char *path, size_t path_size,
+                                const char *old_prefix, const char *new_prefix)
+{
+    if (!path_matches_prefix(path, old_prefix)) {
+        return;
+    }
+    size_t olen = strlen(old_prefix);
+    char updated[CONFIG_PATH_MAX];
+    romfs_mgr_safe_copy(updated, sizeof(updated), new_prefix);
+    if (path[olen] != '\0') {
+        romfs_mgr_safe_append(updated, sizeof(updated), path + olen);
+    }
+    romfs_mgr_safe_copy(path, path_size, updated);
+}
+
+void config_rename_path_prefix(const char *old_path, const char *new_path)
+{
+    if (!old_path || !new_path || old_path[0] == '\0' || new_path[0] == '\0') {
+        return;
+    }
+
+    char old_norm[CONFIG_PATH_MAX];
+    char new_norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(old_path, old_norm, sizeof(old_norm));
+    romfs_mgr_build_api_path(new_path, new_norm, sizeof(new_norm));
+    if (strcmp(old_norm, new_norm) == 0) {
+        return;
+    }
+
+    if (path_matches_prefix(cfg.autoboot, old_norm)) {
+        rewrite_path_prefix(cfg.autoboot, sizeof(cfg.autoboot), old_norm, new_norm);
+        cfg_dirty = true;
+    }
+    if (path_matches_prefix(cfg.background, old_norm)) {
+        rewrite_path_prefix(cfg.background, sizeof(cfg.background), old_norm, new_norm);
+        cfg_dirty = true;
+    }
+    for (int i = 0; i < rom_opt_count; i++) {
+        if (path_matches_prefix(rom_opts[i].path, old_norm)) {
+            rewrite_path_prefix(rom_opts[i].path, sizeof(rom_opts[i].path), old_norm, new_norm);
+            cfg_dirty = true;
+        }
+    }
+}
+
+void config_remove_path_prefix(const char *path, bool *bg_affected_out)
+{
+    if (bg_affected_out) {
+        *bg_affected_out = false;
+    }
+    if (!path || path[0] == '\0') {
+        return;
+    }
+
+    char norm[CONFIG_PATH_MAX];
+    romfs_mgr_build_api_path(path, norm, sizeof(norm));
+
+    if (path_matches_prefix(cfg.autoboot, norm)) {
+        cfg.autoboot[0] = '\0';
+        cfg_dirty = true;
+    }
+    if (path_matches_prefix(cfg.background, norm)) {
+        cfg.background[0] = '\0';
+        cfg_dirty = true;
+        if (bg_affected_out) {
+            *bg_affected_out = true;
+        }
+    }
+    for (int i = 0; i < rom_opt_count; ) {
+        if (path_matches_prefix(rom_opts[i].path, norm)) {
+            for (int j = i; j + 1 < rom_opt_count; j++) {
+                rom_opts[j] = rom_opts[j + 1];
+            }
+            rom_opt_count--;
+            cfg_dirty = true;
+        } else {
+            i++;
+        }
+    }
+}

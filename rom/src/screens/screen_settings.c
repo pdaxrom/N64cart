@@ -187,6 +187,14 @@ static void open_mouse_settings_submenu(void)
     bool prev_mod = false;
     bool keep_changes = true;
 
+    enum { MSET_F_STEP = 1, MSET_F_DONE = 2, MSET_F_CANCEL = 3 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Adj", 0, NULL, NULL },
+        { "A:Step", MSET_F_STEP, NULL, NULL },
+        { "B:Done", MSET_F_DONE, NULL, NULL },
+        { "Z:Cancel", MSET_F_CANCEL, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 24,
         .y = 54,
@@ -194,7 +202,9 @@ static void open_mouse_settings_submenu(void)
         .h = 132,
         .title = "Mouse Settings",
         .title_right = NULL,
-        .footer = "L/R:Adj A:Step B:Done Z:Cancel",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 4,
     };
 
     int cx = ui_window_content_x(&win);
@@ -213,6 +223,15 @@ static void open_mouse_settings_submenu(void)
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == MSET_F_STEP) {
+            in.pressed.a = 1;
+        } else if (fbtn == MSET_F_DONE) {
+            in.pressed.b = 1;
+        } else if (fbtn == MSET_F_CANCEL) {
+            in.pressed.z = 1;
         }
 
         if (in.pressed.z) {
@@ -657,6 +676,14 @@ void screen_settings_open(void)
     bool orig_hires = ui_is_hires();
     bool save_on_exit = true;
 
+    enum { SET_F_EDIT = 1, SET_F_SAVE = 2, SET_F_CANCEL = 3 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Adj", 0, NULL, NULL },
+        { "A:Edit", SET_F_EDIT, NULL, NULL },
+        { "B:Save", SET_F_SAVE, NULL, NULL },
+        { "Z:Cancel", SET_F_CANCEL, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 16,
         .y = 14,
@@ -664,7 +691,9 @@ void screen_settings_open(void)
         .h = 212,
         .title = "Settings",
         .title_right = NULL,
-        .footer = "L/R:Adj A:Edit B:Save Z:Cancel",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 4,
     };
 
     int cx = ui_window_content_x(&win);
@@ -686,6 +715,15 @@ void screen_settings_open(void)
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == SET_F_EDIT) {
+            in.pressed.a = 1;
+        } else if (fbtn == SET_F_SAVE) {
+            in.pressed.b = 1;
+        } else if (fbtn == SET_F_CANCEL) {
+            in.pressed.z = 1;
         }
 
         if (in.pressed.z) {

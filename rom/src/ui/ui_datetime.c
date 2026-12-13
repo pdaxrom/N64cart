@@ -75,6 +75,14 @@ bool ui_datetime_edit(rtc_tm_t *tm)
     static const int field_w[6] = { 36, 20,  20,  20,  20,  20  };
     static const char *const field_lbl[6] = { "YEAR", "MO", "DY", "HR", "MN", "SC" };
 
+    enum { DT_ACT_OK = 1, DT_ACT_CANCEL = 2 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Fld", 0, NULL, NULL },
+        { "U/D:Val", 0, NULL, NULL },
+        { "A:OK", DT_ACT_OK, NULL, NULL },
+        { "B:Can", DT_ACT_CANCEL, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 24,
         .y = 62,
@@ -82,7 +90,9 @@ bool ui_datetime_edit(rtc_tm_t *tm)
         .h = 116,
         .title = "Set RTC Date & Time",
         .title_right = NULL,
-        .footer = "L/R:Fld U/D:Val A:OK B:Can",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 4,
     };
 
     int y_lbl = 94;
@@ -98,6 +108,13 @@ bool ui_datetime_edit(rtc_tm_t *tm)
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == DT_ACT_OK) {
+            in.pressed.a = 1;
+        } else if (fbtn == DT_ACT_CANCEL) {
+            in.pressed.b = 1;
         }
 
         if (in.mouse.left_pressed) {

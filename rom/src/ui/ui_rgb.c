@@ -64,6 +64,14 @@ bool ui_rgb_edit(const char *title, uint8_t *r, uint8_t *g, uint8_t *b,
         UI_RGBA(72, 148, 244, 255),
     };
 
+    enum { RGB_ACT_OFF = 1, RGB_ACT_OK = 2, RGB_ACT_CANCEL = 3 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Adj", 0, NULL, NULL },
+        { "Z:Off", RGB_ACT_OFF, NULL, NULL },
+        { "A:OK", RGB_ACT_OK, NULL, NULL },
+        { "B:Cancel", RGB_ACT_CANCEL, NULL, NULL },
+    };
+
     char hex_str[12];
     ui_window_t win = {
         .x = 24,
@@ -72,7 +80,9 @@ bool ui_rgb_edit(const char *title, uint8_t *r, uint8_t *g, uint8_t *b,
         .h = 144,
         .title = title ? title : "LED Brightness (RGB)",
         .title_right = hex_str,
-        .footer = "L/R:Adj Z:Off A:OK B:Cancel",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 4,
     };
 
     int cx = ui_window_content_x(&win);
@@ -88,6 +98,15 @@ bool ui_rgb_edit(const char *title, uint8_t *r, uint8_t *g, uint8_t *b,
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == RGB_ACT_OFF) {
+            in.pressed.z = 1;
+        } else if (fbtn == RGB_ACT_OK) {
+            in.pressed.a = 1;
+        } else if (fbtn == RGB_ACT_CANCEL) {
+            in.pressed.b = 1;
         }
 
         if (in.pressed.b || in.mouse.right_pressed) {

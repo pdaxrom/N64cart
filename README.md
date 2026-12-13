@@ -251,13 +251,14 @@ make -j
 
 `n64cart-manager` (v2) runs on the N64 and provides an on-console interface for managing files and launching ROMs stored in ROMFS:
 
-- **File & folder browser** with long-filename marquee scrolling, file info, folder creation, renaming, and deletion
+- **File & folder manager** with long-filename marquee scrolling, file/directory info (recursive size & item count), multi-select marking, Cut/Copy/Paste clipboard (instant O(1) metadata moves for files and folders, streaming recursive copy with progress bar, free-space check, cancellation, and overwrite/skip conflict resolution), folder creation, renaming, and batch / recursive deletion
+- **Input support** for standard N64 controllers, **Randnet Keyboard (RND-001)** on any port (adaptive on-screen keyboard that hides automatically on keyboard typing, full cursor-based line editing, and file manager shortcuts), and **N64 Mouse (NUS-017 / `usb2n64-adapter`)** on any port (flicker-free software cursor, clickable window footer buttons, `< >` / `^ v` arrow clicks, scrollbar & RGB slider dragging, wheel scrolling, and a live **Mouse Settings** submenu)
 - **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback), per-ROM overrides (`Start` -> `ROM Options...`) for **Save Type** and **TV Mode** (`Auto` / `NTSC` / `PAL` / `M-PAL`), and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
 - **Controller Pak manager (`.mpk`)** accessible from the context menu (`Start` -> `Controller Pak...`) or by opening any `.mpk` file: live Controller Pak detection on Ports 1–4, note listing, backup to `/saves/*.mpk`, verified restore from `.mpk`, filesystem check/repair (`fsck`), and format
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
 - **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
 - **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
-- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, LED/RGB brightness, **Protect Files** (child-safe read-only mode), **Settings PIN** (optional 4-digit PIN to lock Settings), and System Information (manager version, cartridge firmware version/git hash, board/region, flash info, free space, RTC)
+- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, LED/RGB brightness, **Mouse Settings** (active when an N64 mouse is connected: pointer speed and scroll wheel sensitivity), **Protect Files** (child-safe read-only mode), **Settings PIN** (optional 4-digit PIN to lock Settings), and System Information (manager version, cartridge firmware version/git hash, board/region, flash info, free space, RTC)
 - **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
 
 ### Controls
@@ -267,13 +268,14 @@ Context|Button|Action
 File Browser|`D-Pad Up/Down`|Move selection
 File Browser|`L` / `R`|Page up / down
 File Browser|`A`|Open folder, run ROM, restore `.mpk`, view image or text file
-File Browser|`B`|Go to parent folder
-File Browser|`Start` / `C-Down`|Open file & folder context menu
+File Browser|`B`|Go to parent folder (or clear selection in root)
+File Browser|`C-Right`|Mark / unmark item for batch Copy, Move, or Delete
+File Browser|`Start` / `C-Down`|Open file & folder context menu (Copy, Move, Paste, Delete, Rename, etc.)
 File Browser|`Z`|Open Settings
 File Browser|`C-Up`|Show Controls & Help
 File Browser|`C-Left`|Hide/show UI (view wallpaper)
 Settings|`D-Pad Left/Right`|Adjust value (hold to accelerate on opacity/LED)
-Settings|`A`|Edit / open sub-dialog
+Settings|`A`|Edit / open sub-dialog (including Mouse Settings when mouse connected)
 Settings|`B`|Save settings to `/n64cart.cfg` and return
 Settings|`Z`|Cancel and exit without saving
 Image Viewer|`A` / `Start`|Options (*Set as Background*)
@@ -283,6 +285,15 @@ Text Viewer|`D-Pad Up/Down`, `L` / `R`|Scroll line / page
 Text Viewer|`B` / `A`|Close viewer
 Autoboot|`B`|Cancel autoboot and open manager
 Autoboot|`A`|Launch autoboot ROM immediately
+Randnet Keyboard|`Arrows` / `Ctrl+Up,Down`|Navigate / Page up, down (any port)
+Randnet Keyboard|`Enter` / `Esc`, `Backspace`|Open / Back (Cancel)
+Randnet Keyboard|`Space` / `Ctrl+A`|Mark item / Select all
+Randnet Keyboard|`Ctrl+C` / `Ctrl+X` / `Ctrl+V`|Copy / Cut (Move) / Paste
+Randnet Keyboard|`Ctrl+D` / `F8`|Delete selected item(s)
+Randnet Keyboard|`Tab` / `F2`, `F1`, `F10`, `F5`|Context menu, Help, Settings, Hide UI
+N64 Mouse|`Left Click` / `Double Click`|Select item, click footer buttons & `< >` arrows, drag sliders / Open or run (any port)
+N64 Mouse|`Right Click`|Context menu (on item or empty list area) / Back / Cancel
+N64 Mouse|`Middle Click` / `Wheel`|Mark / unmark item in browser / Scroll lists and adjust values
 
 ### Configuration
 
@@ -299,6 +310,8 @@ ui_opacity=70
 led_r=0
 led_g=0
 led_b=0
+mouse_speed=5
+mouse_wheel=5
 screensaver_min=0
 screensaver_mode=signal_off
 protect_files=0
@@ -314,6 +327,8 @@ Key|Values|Description
 `resolution`|`auto`, `640x480`, `320x240`|UI resolution (`auto` selects `640x480` with Expansion Pak and `320x240` on 4 MB systems)
 `ui_opacity`|`0`–`100`|UI window background opacity in percent (default: `70`)
 `led_r`, `led_g`, `led_b`|`0`–`100`|Cartridge RGB LED channel brightness in percent (default: `0`)
+`mouse_speed`|`1`–`10`|N64 mouse pointer speed from `0.125×` to `1.5×` (default: `5` = `0.5×`)
+`mouse_wheel`|`1`–`10`|N64 mouse scroll wheel sensitivity / repeat rate (default: `5`)
 `screensaver_min`|`0` (`off`), `1`, `3`, `5`, `10`, `15`, `30`|Idle timeout in minutes before turning off display output (default: `0` / Off)
 `screensaver_mode`|`signal_off`, `black`|`signal_off` disables VI sync so monitors/TVs enter standby; `black` blanks the frame while keeping video sync (default: `signal_off`)
 `protect_files`|`0`, `1`|When `1`, disables creating, renaming, and deleting files/folders and menu config changes (default: `0`)

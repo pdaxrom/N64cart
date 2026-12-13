@@ -88,9 +88,29 @@ static bool delete_at_cursor(char *edit, size_t *len, size_t cursor)
     return true;
 }
 
+enum {
+    INP_F_OK = 1,
+    INP_F_CANCEL = 2,
+    INP_F_DEL = 3,
+};
+
+static const ui_footer_btn_t inp_osk_footer_btns[] = {
+    { "A:Add", 0, NULL, NULL },
+    { "B:Del", INP_F_DEL, NULL, NULL },
+    { "C-L/R:Cur", 0, NULL, NULL },
+    { "St:OK", INP_F_OK, NULL, NULL },
+};
+
+static const ui_footer_btn_t inp_kbd_footer_btns[] = {
+    { "Enter:OK", INP_F_OK, NULL, NULL },
+    { "Esc:Cancel", INP_F_CANCEL, NULL, NULL },
+    { "L/R:Cur", 0, NULL, NULL },
+};
+
 static void build_window_layout(bool show_osk, const char *title, const char *count_str,
                                 ui_window_t *win, int *cx, int *cy, int *cw)
 {
+    memset(win, 0, sizeof(*win));
     win->x = 18;
     win->w = 284;
     win->title = title ? title : "Text Input";
@@ -99,14 +119,16 @@ static void build_window_layout(bool show_osk, const char *title, const char *co
     if (show_osk) {
         win->y = 26;
         win->h = 188;
-        win->footer = "A:Add B:Del C-L/R:Cur St:OK";
+        win->footer_btns = inp_osk_footer_btns;
+        win->footer_btn_count = 4;
         *cx = ui_window_content_x(win);
         *cy = ui_window_content_y(win) + 2;
         *cw = ui_window_content_w(win);
     } else {
         win->y = 82;
         win->h = 74;
-        win->footer = "Enter:OK Esc:Cancel L/R:Cur";
+        win->footer_btns = inp_kbd_footer_btns;
+        win->footer_btn_count = 3;
         *cx = ui_window_content_x(win);
         *cy = ui_window_content_y(win) + 4;
         *cw = ui_window_content_w(win);
@@ -171,6 +193,24 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
             last_blink_tick = now;
             cursor_on = !cursor_on;
             ui_dirty_add(cx, cy, cw, 18);
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == INP_F_OK) {
+            if (len > 0) {
+                strncpy(buf, edit, max_len - 1);
+                buf[max_len - 1] = '\0';
+                ui_dirty_all();
+                return true;
+            }
+            continue;
+        }
+        if (fbtn == INP_F_CANCEL) {
+            ui_dirty_all();
+            return false;
+        }
+        if (fbtn == INP_F_DEL) {
+            in.mouse.right_pressed = true;
         }
 
         bool pad_pressed = (in.pressed.raw != 0 && in.kbd.key == KBD_KEY_NONE);

@@ -235,6 +235,13 @@ static void textbox_run(const char *title, const char *text, bool parse_markup)
         return;
     }
 
+    enum { TB_ACT_CLOSE = 1 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "U/D:Scroll", 0, NULL, NULL },
+        { "L/R:Page", 0, NULL, NULL },
+        { "B:Close", TB_ACT_CLOSE, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 16,
         .y = 14,
@@ -242,7 +249,9 @@ static void textbox_run(const char *title, const char *text, bool parse_markup)
         .h = 212,
         .title = title ? title : "Text",
         .title_right = NULL,
-        .footer = "U/D:Scroll  L/R:Page  B:Close",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 3,
     };
 
     int cx = ui_window_content_x(&win);
@@ -268,6 +277,11 @@ static void textbox_run(const char *title, const char *text, bool parse_markup)
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        if (ui_window_handle_footer_click(&win, &in) == TB_ACT_CLOSE) {
+            ui_dirty_all();
+            break;
         }
 
         if (in.pressed.b || in.pressed.start || in.mouse.right_pressed ||

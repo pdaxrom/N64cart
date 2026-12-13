@@ -228,6 +228,14 @@ bool screen_rom_opts_open(const char *rom_path)
     bool save_on_exit = true;
     bool launch_after = false;
 
+    enum { ROPT_F_SEL = 1, ROPT_F_SAVE = 2, ROPT_F_CANCEL = 3 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "L/R:Adj", 0, NULL, NULL },
+        { "A:Sel", ROPT_F_SEL, NULL, NULL },
+        { "B:Save", ROPT_F_SAVE, NULL, NULL },
+        { "Z:Cancel", ROPT_F_CANCEL, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = 16,
         .y = 30,
@@ -235,7 +243,9 @@ bool screen_rom_opts_open(const char *rom_path)
         .h = 180,
         .title = "ROM Options",
         .title_right = NULL,
-        .footer = "L/R:Adj A:Sel B:Save Z:Cancel",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 4,
     };
 
     int cx = ui_window_content_x(&win);
@@ -254,6 +264,15 @@ bool screen_rom_opts_open(const char *rom_path)
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == ROPT_F_SEL) {
+            in.pressed.a = 1;
+        } else if (fbtn == ROPT_F_SAVE) {
+            in.pressed.b = 1;
+        } else if (fbtn == ROPT_F_CANCEL) {
+            in.pressed.z = 1;
         }
 
         if (in.pressed.z) {

@@ -5,8 +5,11 @@
  */
 
 #include <libdragon.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "core/keyboard.h"
+#include "core/mouse.h"
 #include "ui/ui_core.h"
 #include "ui/ui_msgbox.h"
 #include "ui/ui_theme.h"
@@ -129,9 +132,102 @@ void ui_msgbox_status_show(const char *title, const char *message)
     ui_dirty_all();
 }
 
+static ui_window_t make_progress_window(const char *title, const char *pct_str)
+{
+    int w = MSGBOX_W;
+    int h = 88;
+    ui_window_t win = {
+        .x = (UI_VWIDTH - w) / 2,
+        .y = (UI_VHEIGHT - h) / 2,
+        .w = w,
+        .h = h,
+        .title = title ? title : "Progress",
+        .title_right = pct_str,
+        .footer = "[B] / RMB Cancel",
+    };
+    return win;
+}
+
+void ui_msgbox_progress_show(const char *title, const char *line1, const char *line2, int percent)
+{
+    if (percent < 0) {
+        percent = 0;
+    } else if (percent > 100) {
+        percent = 100;
+    }
+
+    char pct_str[8];
+    snprintf(pct_str, sizeof(pct_str), "%d%%", percent);
+    ui_window_t win = make_progress_window(title, pct_str);
+
+    display_context_t raw_disp = display_get();
+    surface_t cached;
+    display_context_t disp = ui_surface_begin_cached(raw_disp, &cached);
+    ui_window_draw_root(disp, &win);
+
+    int cx = ui_window_content_x(&win);
+    int cy = ui_window_content_y(&win) + 2;
+    int cw = ui_window_content_w(&win);
+
+    if (line1 && line1[0]) {
+        ui_draw_text_clipped(disp, cx, cy, cw, UI_FONT_H + 2, 0, line1, UI_COL_TEXT);
+    }
+    if (line2 && line2[0]) {
+        ui_draw_text_clipped(disp, cx, cy + 12, cw, UI_FONT_H + 2, 0, line2, UI_COL_TEXT_DIM);
+    }
+    ui_draw_progress(disp, cx, cy + 28, cw, 12, percent);
+
+    ui_surface_show_cached(raw_disp, &cached);
+    ui_dirty_all();
+}
+
+bool ui_msgbox_progress_check_cancel(void)
+{
+    joypad_poll();
+    keyboard_poll();
+    mouse_poll();
+
+    for (int p = 0; p < JOYPAD_PORT_COUNT; p++) {
+        if (!joypad_is_connected((joypad_port_t)p)) {
+            continue;
+        }
+        if (joypad_get_style((joypad_port_t)p) == JOYPAD_STYLE_MOUSE) {
+            continue;
+        }
+        joypad_buttons_t pr = joypad_get_buttons_pressed((joypad_port_t)p);
+        joypad_buttons_t hl = joypad_get_buttons_held((joypad_port_t)p);
+        if (pr.b || hl.b) {
+            return true;
+        }
+    }
+
+    kbd_event_t kev;
+    while (keyboard_poll_event(&kev)) {
+        if (kev.key == KBD_KEY_ESC) {
+            return true;
+        }
+    }
+
+    mouse_state_t ms;
+    mouse_get_state(&ms);
+    if (ms.right_pressed || ms.right_down) {
+        return true;
+    }
+
+    return false;
+}
+
 static void msgbox_notice_modal(const char *title, const char *line1, const char *line2, uint32_t col)
 {
-    ui_window_t win = make_msgbox_window(title, line2, "[A]/[B] OK");
+    enum { MSG_F_OK = 1 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "[A]/[B] OK", MSG_F_OK, NULL, NULL },
+    };
+
+    ui_window_t win = make_msgbox_window(title, line2, NULL);
+    win.footer_btns = footer_btns;
+    win.footer_btn_count = 1;
+
     int cx = ui_window_content_x(&win);
     int cy = ui_window_content_y(&win) + 4;
     int cw = ui_window_content_w(&win);
@@ -147,6 +243,10 @@ static void msgbox_notice_modal(const char *title, const char *line1, const char
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+        if (ui_window_handle_footer_click(&win, &in) == MSG_F_OK) {
+            ui_dirty_all();
+            break;
         }
         if (in.pressed.a || in.pressed.b || in.pressed.start ||
                 in.mouse.left_pressed || in.mouse.right_pressed) {
@@ -192,7 +292,16 @@ void ui_msgbox_error(const char *title, const char *line1, const char *line2)
 
 bool ui_msgbox_confirm(const char *title, const char *line1, const char *line2)
 {
-    ui_window_t win = make_msgbox_window(title ? title : "Confirm", line2, "[A] Yes   [B] No");
+    enum { CNF_F_YES = 1, CNF_F_NO = 2 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "[A] Yes", CNF_F_YES, NULL, NULL },
+        { "[B] No", CNF_F_NO, NULL, NULL },
+    };
+
+    ui_window_t win = make_msgbox_window(title ? title : "Confirm", line2, NULL);
+    win.footer_btns = footer_btns;
+    win.footer_btn_count = 2;
+
     int cx = ui_window_content_x(&win);
     int cy = ui_window_content_y(&win) + 4;
     int cw = ui_window_content_w(&win);
@@ -210,7 +319,16 @@ bool ui_msgbox_confirm(const char *title, const char *line1, const char *line2)
             ui_dirty_all();
             return false;
         }
-        if (in.pressed.a || in.mouse.left_pressed) {
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == CNF_F_YES) {
+            ui_dirty_all();
+            return true;
+        }
+        if (fbtn == CNF_F_NO) {
+            ui_dirty_all();
+            return false;
+        }
+        if (in.pressed.a) {
             ui_dirty_all();
             return true;
         }
@@ -258,6 +376,11 @@ void ui_msgbox_lines(const char *title, const char *const *lines, int line_count
     int x = (UI_VWIDTH - w) / 2;
     int y = (UI_VHEIGHT - h) / 2;
 
+    enum { LINES_F_CLOSE = 1 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "[A]/[B] Close", LINES_F_CLOSE, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = x,
         .y = y,
@@ -265,7 +388,9 @@ void ui_msgbox_lines(const char *title, const char *const *lines, int line_count
         .h = h,
         .title = title ? title : "Info",
         .title_right = NULL,
-        .footer = "[A]/[B] Close",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 1,
     };
 
     ui_dirty_all();
@@ -275,6 +400,10 @@ void ui_msgbox_lines(const char *title, const char *const *lines, int line_count
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
             ui_dirty_all();
+        }
+        if (ui_window_handle_footer_click(&win, &in) == LINES_F_CLOSE) {
+            ui_dirty_all();
+            break;
         }
         if (in.pressed.a || in.pressed.b || in.pressed.start ||
                 in.mouse.left_pressed || in.mouse.right_pressed) {

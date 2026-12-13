@@ -21,6 +21,12 @@
 - [x] **Режим тишины UART (`UART_CTRL_QUIET`) и аппаратное прерывание RX → `N64_INT` (`CART_INT`) в `fw/` и `libdragon`**
   - В `UART_CTRL` (`0x1FD01000`, `RW`) добавлены биты `0x0100` (отключение вывода `stdio` прошивки на UART), `0x0200` (прерывание PL011 `RXIM|RTIM` на Core 0 → `N64_INT` с аппаратным spinlock-арбитражем совместно с USB) и `0x8000` (флаг pending), флаги `CAP_UART_QUIET` (`0x00010000`) и `CAP_UART_IRQ` (`0x00020000`) в `HW_CAPS`.
   - В `libdragon` (`n64cart_gdb.c`) стаб автоматически использует аппаратный `CART_INT` и `UART_CTRL_QUIET` с нулевым оверхедом опроса и автоматическим fallback на 2-мс CP0-таймер на старых прошивках и плате `pico`.
+- [x] **Исправление USB-энумерации под Windows 10/11 (Issue #15)** (`715ea6b`, `fw/usb/`, `rom/src/usb/`)
+  - Аппаратный `EP0 STALL`, MS OS 1.0 Extended Properties (`DeviceInterfaceGUID`), многопакетные ответы EP0 IN (>64 B), стандартные USB-запросы (`GET_STATUS`, `GET_CONFIGURATION`, `GET_INTERFACE`, `SET_INTERFACE`, `CLEAR_FEATURE`).
+- [x] **Поддержка клавиатуры N64 Randnet (RND-001) и мыши N64 Mouse (NUS-017 / `usb2n64-adapter`)** (`aa88e73`, `c52ca8e`, `rom/src/core/keyboard.{h,c}`, `rom/src/core/mouse.{h,c}`)
+  - Автообнаружение на портах 1–4, адаптивная экранная клавиатура с полноценным редактированием строки, программный курсор с per-FB save-under без мерцания, подменю **Mouse Settings** (скорость курсора и чувствительность колеса в `/n64cart.cfg`), унифицированные клики по `< >` / `^ v` и кликабельные кнопки нижней строки окон (`ui_footer_btn_t`).
+- [x] **Базовый файловый менеджер в `n64cart-manager`** (`rom/src/core/file_ops.{h,c}`, `rom/src/screens/screen_browser.c`, `rom/src/ui/ui_window.{h,c}`, `rom/src/ui/ui_msgbox.{h,c}`)
+  - Множественное выделение (`C-Right`, `Space`, СКМ, `Ctrl+A`), буфер обмена (`Copy`/`Move`/`Paste`, `Ctrl+C/X/V`), мгновенный O(1) перенос файлов и непустых папок, рекурсивное потоковое копирование с прогресс-баром, отменой и разрешением конфликтов имён, групповое и рекурсивное удаление (`Ctrl+D` / `F8`), префиксное обновление `/n64cart.cfg`.
 
 ## В планах — программные улучшения
 

@@ -61,6 +61,12 @@ int ui_popup_run(const char *title, const char *const *items, int item_count)
     int x = (UI_VWIDTH - w) / 2;
     int y = (UI_VHEIGHT - h) / 2;
 
+    enum { POP_ACT_OK = 1, POP_ACT_CANCEL = 2 };
+    const ui_footer_btn_t footer_btns[] = {
+        { "[A] Select", POP_ACT_OK, NULL, NULL },
+        { "[B] Cancel", POP_ACT_CANCEL, NULL, NULL },
+    };
+
     ui_window_t win = {
         .x = x,
         .y = y,
@@ -68,7 +74,9 @@ int ui_popup_run(const char *title, const char *const *items, int item_count)
         .h = h,
         .title = title ? title : "Actions",
         .title_right = NULL,
-        .footer = "[A] Select  [B] Cancel",
+        .footer = NULL,
+        .footer_btns = footer_btns,
+        .footer_btn_count = 2,
     };
 
     int cx = ui_window_content_x(&win);
@@ -90,6 +98,16 @@ int ui_popup_run(const char *title, const char *const *items, int item_count)
         bool reloaded = false;
         ui_poll_events(&in, &reloaded);
         if (reloaded) {
+            ui_dirty_all();
+            return -1;
+        }
+
+        int fbtn = ui_window_handle_footer_click(&win, &in);
+        if (fbtn == POP_ACT_OK) {
+            ui_dirty_all();
+            return list.selected;
+        }
+        if (fbtn == POP_ACT_CANCEL) {
             ui_dirty_all();
             return -1;
         }
