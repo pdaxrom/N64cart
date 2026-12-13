@@ -285,6 +285,7 @@ Text Viewer|`D-Pad Up/Down`, `L` / `R`|Scroll line / page
 Text Viewer|`B` / `A`|Close viewer
 Text Editor|`Arrows`, `Shift+Arrows`, `Ctrl+A`|Move cursor, select text, select all
 Text Editor|`Ctrl+C` / `Ctrl+X` / `Ctrl+V`|Copy, cut (selection or current line), paste
+Text Editor|`Ctrl+Z` / `Ctrl+Y`|Undo / Redo (up to 64 edit steps)
 Text Editor|`Ctrl+Left/Right`, `Ctrl+Up/Down`|Line start/end, page up/down (hold `Shift` to extend selection)
 Text Editor|`Enter`, `Tab`, `Backspace`, `Ctrl+D`, `Ctrl+K`|Newline, spaces, delete left/right, cut line
 Text Editor|`Ctrl+S` / `F2`, `Esc` / `Ctrl+Q`, `F1`|Save file, exit (prompts if modified), help

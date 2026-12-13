@@ -31,7 +31,27 @@
 #define EDITOR_VISIBLE_ROWS     17
 #define EDITOR_TAB_WIDTH        2
 #define EDITOR_BLINK_MS         450
-#define EDITOR_COL_SEL_HL       UI_RGBA(44, 92, 168, 255)
+#define EDITOR_COL_CUR_LINE     UI_RGBA(28, 42, 66, 160)
+#define EDITOR_COL_SEL_HL       UI_RGBA(56, 140, 232, 255)
+#define EDITOR_UNDO_MAX_OPS     64
+#define EDITOR_UNDO_MAX_BYTES   32768
+#define EDITOR_UNDO_COALESCE_MAX 64
+
+enum {
+    ED_GROUP_NONE = 0,
+    ED_GROUP_TYPE = 1,
+};
+
+typedef struct {
+    size_t pos;
+    size_t cursor_before;
+    size_t cursor_after;
+    size_t del_len;
+    size_t ins_len;
+    char *del_data;
+    char *ins_data;
+    uint8_t group_kind;
+} ed_undo_op_t;
 
 static char *editor_clip_buf = NULL;
 static size_t editor_clip_len = 0;
@@ -50,6 +70,12 @@ typedef struct {
     size_t *line_starts;
     int line_count;
     int line_cap;
+
+    ed_undo_op_t undo_ops[EDITOR_UNDO_MAX_OPS];
+    int undo_top;
+    int undo_count;
+    int saved_undo_pos;
+    size_t undo_bytes;
 
     int top_line;
     int left_col;
@@ -230,6 +256,205 @@ static void editor_clamp_viewport(editor_t *ed)
     }
 }
 
+static void editor_undo_op_free(ed_undo_op_t *op, size_t *bytes_counter)
+{
+    if (bytes_counter) {
+        size_t sz = op->del_len + op->ins_len;
+        *bytes_counter = (*bytes_counter >= sz) ? (*bytes_counter - sz) : 0;
+    }
+    free(op->del_data);
+    free(op->ins_data);
+    memset(op, 0, sizeof(*op));
+}
+
+static void editor_undo_free_all(editor_t *ed)
+{
+    for (int i = 0; i < ed->undo_count; i++) {
+        editor_undo_op_free(&ed->undo_ops[i], &ed->undo_bytes);
+    }
+    ed->undo_top = 0;
+    ed->undo_count = 0;
+    ed->undo_bytes = 0;
+}
+
+static void editor_undo_break_group(editor_t *ed)
+{
+    if (ed->undo_top > 0) {
+        ed->undo_ops[ed->undo_top - 1].group_kind = ED_GROUP_NONE;
+    }
+}
+
+static void editor_undo_push(editor_t *ed, size_t pos, size_t cursor_before, size_t cursor_after,
+                             const char *del_src, size_t del_len,
+                             const char *ins_src, size_t ins_len, uint8_t group_kind)
+{
+    /* Discard any redo tail beyond undo_top */
+    for (int i = ed->undo_top; i < ed->undo_count; i++) {
+        editor_undo_op_free(&ed->undo_ops[i], &ed->undo_bytes);
+    }
+    ed->undo_count = ed->undo_top;
+    if (ed->saved_undo_pos > ed->undo_top) {
+        ed->saved_undo_pos = -1;
+    }
+
+    /* Coalesce consecutive single-char typing within a word */
+    if (group_kind == ED_GROUP_TYPE && del_len == 0 && ins_len == 1 && ed->undo_top > 0) {
+        ed_undo_op_t *prev = &ed->undo_ops[ed->undo_top - 1];
+        if (prev->group_kind == ED_GROUP_TYPE && prev->del_len == 0 &&
+                prev->pos + prev->ins_len == pos &&
+                prev->ins_len < EDITOR_UNDO_COALESCE_MAX &&
+                ed->undo_bytes + 1 <= EDITOR_UNDO_MAX_BYTES) {
+            char *nb = realloc(prev->ins_data, prev->ins_len + 1);
+            if (nb) {
+                nb[prev->ins_len] = ins_src[0];
+                prev->ins_data = nb;
+                prev->ins_len++;
+                prev->cursor_after = cursor_after;
+                ed->undo_bytes++;
+                return;
+            }
+        }
+    }
+
+    size_t op_bytes = del_len + ins_len;
+    if (op_bytes > EDITOR_UNDO_MAX_BYTES) {
+        /* Single edit too huge for undo history: clear history so undo never corrupts state */
+        editor_undo_free_all(ed);
+        ed->saved_undo_pos = -1;
+        return;
+    }
+
+    /* Evict oldest entries while full or over memory budget */
+    while (ed->undo_top >= EDITOR_UNDO_MAX_OPS ||
+           (ed->undo_top > 0 && ed->undo_bytes + op_bytes > EDITOR_UNDO_MAX_BYTES)) {
+        editor_undo_op_free(&ed->undo_ops[0], &ed->undo_bytes);
+        memmove(&ed->undo_ops[0], &ed->undo_ops[1],
+                (size_t)(ed->undo_top - 1) * sizeof(ed_undo_op_t));
+        memset(&ed->undo_ops[ed->undo_top - 1], 0, sizeof(ed_undo_op_t));
+        ed->undo_top--;
+        ed->undo_count = ed->undo_top;
+        if (ed->saved_undo_pos > 0) {
+            ed->saved_undo_pos--;
+        } else if (ed->saved_undo_pos == 0) {
+            ed->saved_undo_pos = -1;
+        }
+    }
+
+    char *del_copy = NULL;
+    char *ins_copy = NULL;
+    if (del_len > 0) {
+        del_copy = malloc(del_len);
+        if (!del_copy) {
+            editor_undo_free_all(ed);
+            ed->saved_undo_pos = -1;
+            return;
+        }
+        memcpy(del_copy, del_src, del_len);
+    }
+    if (ins_len > 0) {
+        ins_copy = malloc(ins_len);
+        if (!ins_copy) {
+            free(del_copy);
+            editor_undo_free_all(ed);
+            ed->saved_undo_pos = -1;
+            return;
+        }
+        memcpy(ins_copy, ins_src, ins_len);
+    }
+
+    ed_undo_op_t *op = &ed->undo_ops[ed->undo_top++];
+    op->pos = pos;
+    op->cursor_before = cursor_before;
+    op->cursor_after = cursor_after;
+    op->del_len = del_len;
+    op->ins_len = ins_len;
+    op->del_data = del_copy;
+    op->ins_data = ins_copy;
+    op->group_kind = group_kind;
+    ed->undo_count = ed->undo_top;
+    ed->undo_bytes += op_bytes;
+}
+
+static bool editor_apply_edit(editor_t *ed, size_t pos, size_t del_len,
+                              const char *ins_data, size_t ins_len,
+                              uint8_t group_kind, bool record_undo)
+{
+    if (pos > ed->len) {
+        return false;
+    }
+    if (del_len > ed->len - pos) {
+        del_len = ed->len - pos;
+    }
+    if (del_len == 0 && ins_len == 0) {
+        return false;
+    }
+
+    size_t new_len = ed->len - del_len + ins_len;
+    if (!editor_ensure_cap(ed, new_len)) {
+        return false;
+    }
+
+    size_t cursor_before = ed->cursor;
+    size_t cursor_after = pos + ins_len;
+    if (record_undo) {
+        editor_undo_push(ed, pos, cursor_before, cursor_after,
+                         ed->buf + pos, del_len, ins_data, ins_len, group_kind);
+    }
+
+    if (ins_len != del_len) {
+        memmove(ed->buf + pos + ins_len, ed->buf + pos + del_len,
+                ed->len - (pos + del_len) + 1);
+    }
+    if (ins_len > 0 && ins_data) {
+        memcpy(ed->buf + pos, ins_data, ins_len);
+    }
+    ed->len = new_len;
+    ed->buf[ed->len] = '\0';
+    ed->cursor = cursor_after;
+    ed->has_sel = false;
+    ed->modified = ed->is_new || (ed->undo_top != ed->saved_undo_pos);
+    editor_rebuild_lines(ed);
+    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
+    editor_clamp_viewport(ed);
+    return true;
+}
+
+static bool editor_undo(editor_t *ed)
+{
+    if (ed->undo_top <= 0) {
+        return false;
+    }
+    ed_undo_op_t *op = &ed->undo_ops[--ed->undo_top];
+    if (!editor_apply_edit(ed, op->pos, op->ins_len, op->del_data, op->del_len,
+                           ED_GROUP_NONE, false)) {
+        ed->undo_top++;
+        return false;
+    }
+    ed->cursor = (op->cursor_before <= ed->len) ? op->cursor_before : ed->len;
+    ed->modified = ed->is_new || (ed->undo_top != ed->saved_undo_pos);
+    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
+    editor_clamp_viewport(ed);
+    return true;
+}
+
+static bool editor_redo(editor_t *ed)
+{
+    if (ed->undo_top >= ed->undo_count) {
+        return false;
+    }
+    ed_undo_op_t *op = &ed->undo_ops[ed->undo_top++];
+    if (!editor_apply_edit(ed, op->pos, op->del_len, op->ins_data, op->ins_len,
+                           ED_GROUP_NONE, false)) {
+        ed->undo_top--;
+        return false;
+    }
+    ed->cursor = (op->cursor_after <= ed->len) ? op->cursor_after : ed->len;
+    ed->modified = ed->is_new || (ed->undo_top != ed->saved_undo_pos);
+    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
+    editor_clamp_viewport(ed);
+    return true;
+}
+
 static bool editor_delete_selection(editor_t *ed)
 {
     size_t s = 0;
@@ -238,16 +463,7 @@ static bool editor_delete_selection(editor_t *ed)
         ed->has_sel = false;
         return false;
     }
-    size_t del_len = e - s;
-    memmove(ed->buf + s, ed->buf + e, ed->len - e + 1);
-    ed->len -= del_len;
-    ed->cursor = s;
-    ed->has_sel = false;
-    ed->modified = true;
-    editor_rebuild_lines(ed);
-    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
-    editor_clamp_viewport(ed);
-    return true;
+    return editor_apply_edit(ed, s, e - s, NULL, 0, ED_GROUP_NONE, true);
 }
 
 static bool editor_copy_action(editor_t *ed, bool do_cut)
@@ -276,48 +492,22 @@ static bool editor_copy_action(editor_t *ed, bool do_cut)
         return false;
     }
     if (do_cut) {
-        size_t del_len = e - s;
-        memmove(ed->buf + s, ed->buf + e, ed->len - e + 1);
-        ed->len -= del_len;
-        ed->cursor = s;
-        if (ed->cursor > ed->len) {
-            ed->cursor = ed->len;
-        }
-        ed->has_sel = false;
-        ed->modified = true;
-        editor_rebuild_lines(ed);
-        editor_cursor_to_lc(ed, NULL, &ed->desired_col);
-        editor_clamp_viewport(ed);
+        return editor_apply_edit(ed, s, e - s, NULL, 0, ED_GROUP_NONE, true);
     }
     return true;
 }
 
-static bool editor_insert_bytes(editor_t *ed, const char *data, size_t n)
+static bool editor_insert_bytes(editor_t *ed, const char *data, size_t n, uint8_t group_kind)
 {
     if (!data || n == 0) {
         return false;
     }
     size_t s = 0;
     size_t e = 0;
-    size_t sel_len = editor_get_sel_range(ed, &s, &e) ? (e - s) : 0;
-    if (!editor_ensure_cap(ed, ed->len - sel_len + n)) {
-        return false;
+    if (editor_get_sel_range(ed, &s, &e)) {
+        return editor_apply_edit(ed, s, e - s, data, n, ED_GROUP_NONE, true);
     }
-    if (sel_len > 0) {
-        memmove(ed->buf + s, ed->buf + e, ed->len - e + 1);
-        ed->len -= sel_len;
-        ed->cursor = s;
-        ed->has_sel = false;
-    }
-    memmove(ed->buf + ed->cursor + n, ed->buf + ed->cursor, ed->len - ed->cursor + 1);
-    memcpy(ed->buf + ed->cursor, data, n);
-    ed->len += n;
-    ed->cursor += n;
-    ed->modified = true;
-    editor_rebuild_lines(ed);
-    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
-    editor_clamp_viewport(ed);
-    return true;
+    return editor_apply_edit(ed, ed->cursor, 0, data, n, group_kind, true);
 }
 
 static bool editor_paste_action(editor_t *ed)
@@ -325,7 +515,7 @@ static bool editor_paste_action(editor_t *ed)
     if (!editor_clip_buf || editor_clip_len == 0) {
         return false;
     }
-    if (!editor_insert_bytes(ed, editor_clip_buf, editor_clip_len)) {
+    if (!editor_insert_bytes(ed, editor_clip_buf, editor_clip_len, ED_GROUP_NONE)) {
         ui_msgbox_error("Paste Failed", "File size limit reached (64 KB)", NULL);
         return false;
     }
@@ -340,14 +530,7 @@ static bool editor_backspace(editor_t *ed)
     if (ed->cursor == 0) {
         return false;
     }
-    memmove(ed->buf + ed->cursor - 1, ed->buf + ed->cursor, ed->len - ed->cursor + 1);
-    ed->len--;
-    ed->cursor--;
-    ed->modified = true;
-    editor_rebuild_lines(ed);
-    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
-    editor_clamp_viewport(ed);
-    return true;
+    return editor_apply_edit(ed, ed->cursor - 1, 1, NULL, 0, ED_GROUP_NONE, true);
 }
 
 static bool editor_delete_forward(editor_t *ed)
@@ -358,13 +541,7 @@ static bool editor_delete_forward(editor_t *ed)
     if (ed->cursor >= ed->len) {
         return false;
     }
-    memmove(ed->buf + ed->cursor, ed->buf + ed->cursor + 1, ed->len - ed->cursor);
-    ed->len--;
-    ed->modified = true;
-    editor_rebuild_lines(ed);
-    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
-    editor_clamp_viewport(ed);
-    return true;
+    return editor_apply_edit(ed, ed->cursor, 1, NULL, 0, ED_GROUP_NONE, true);
 }
 
 static bool editor_delete_line(editor_t *ed)
@@ -385,23 +562,12 @@ static bool editor_delete_line(editor_t *ed)
         return false;
     }
 
-    size_t del_len = end - start;
-    memmove(ed->buf + start, ed->buf + end, ed->len - end + 1);
-    ed->len -= del_len;
-    ed->cursor = start;
-    if (ed->cursor > ed->len) {
-        ed->cursor = ed->len;
-    }
-    ed->has_sel = false;
-    ed->modified = true;
-    editor_rebuild_lines(ed);
-    editor_cursor_to_lc(ed, NULL, &ed->desired_col);
-    editor_clamp_viewport(ed);
-    return true;
+    return editor_apply_edit(ed, start, end - start, NULL, 0, ED_GROUP_NONE, true);
 }
 
 static void editor_move_vertical(editor_t *ed, int delta, bool extend_sel)
 {
+    editor_undo_break_group(ed);
     if (extend_sel) {
         editor_begin_sel(ed);
     } else {
@@ -432,6 +598,7 @@ static void editor_move_vertical(editor_t *ed, int delta, bool extend_sel)
 
 static void editor_move_horizontal(editor_t *ed, int delta, bool extend_sel)
 {
+    editor_undo_break_group(ed);
     if (extend_sel) {
         editor_begin_sel(ed);
     } else {
@@ -464,6 +631,7 @@ static void editor_move_horizontal(editor_t *ed, int delta, bool extend_sel)
 
 static void editor_move_line_edge(editor_t *ed, bool to_end, bool extend_sel)
 {
+    editor_undo_break_group(ed);
     if (extend_sel) {
         editor_begin_sel(ed);
     } else {
@@ -608,6 +776,8 @@ static bool editor_save_file(editor_t *ed)
     ed->modified = false;
     ed->is_new = false;
     ed->saved_once = true;
+    ed->saved_undo_pos = ed->undo_top;
+    editor_undo_break_group(ed);
     romfs_mgr_refresh();
 
     if (strcasecmp(ed->path, CONFIG_FILE_PATH) == 0) {
@@ -632,6 +802,7 @@ static void show_editor_help(void)
         "{y}Shift+Arrows{w}       Select text\n"
         "{y}Ctrl+A{w}             Select all text\n"
         "{y}Ctrl+C / X / V{w}     Copy / Cut / Paste\n"
+        "{y}Ctrl+Z / Ctrl+Y{w}    Undo / Redo\n"
         "{y}Ctrl+Up / Down{w}     Page up / down\n"
         "{y}Ctrl+Left / Right{w}  Start / end of line\n"
         "{y}Home / End{w}         Start / end of line\n"
@@ -696,7 +867,7 @@ static void draw_editor_line(display_context_t disp, const editor_t *ed,
     int ry = text_y + vis_row * EDITOR_ROW_H;
 
     if (line_idx == cur_line) {
-        ui_draw_box(disp, text_x, ry, text_w, EDITOR_ROW_H, UI_COL_SEL_BG);
+        ui_draw_box(disp, text_x, ry, text_w, EDITOR_ROW_H, EDITOR_COL_CUR_LINE);
     }
 
     if (line_idx >= 0 && line_idx < ed->line_count) {
@@ -810,12 +981,14 @@ bool screen_editor_open(const char *api_path, bool is_new)
         ed.buf[0] = '\0';
         ed.len = 0;
         ed.modified = true;
+        ed.saved_undo_pos = -1;
         if (!editor_rebuild_lines(&ed)) {
             free(ed.buf);
             ui_msgbox_error("Text Editor", "Out of memory", NULL);
             return false;
         }
     } else {
+        ed.saved_undo_pos = 0;
         if (!editor_load_file(&ed, ed.path)) {
             free(ed.buf);
             free(ed.line_starts);
@@ -942,6 +1115,7 @@ bool screen_editor_open(const char *api_path, bool is_new)
             ed.sel_anchor = ed.cursor;
             ed.has_sel = false;
             ed.mouse_dragging = true;
+            editor_undo_break_group(&ed);
             editor_clamp_viewport(&ed);
             changed = true;
         } else if (ed.mouse_dragging && in.mouse.left_down && in.mouse.moved) {
@@ -1026,6 +1200,18 @@ bool screen_editor_open(const char *api_path, bool is_new)
                         } else {
                             ui_dirty_all();
                         }
+                    } else if (c == 'z') {
+                        if (in.kbd.shift) {
+                            if (editor_redo(&ed)) {
+                                changed = true;
+                            }
+                        } else if (editor_undo(&ed)) {
+                            changed = true;
+                        }
+                    } else if (c == 'y') {
+                        if (editor_redo(&ed)) {
+                            changed = true;
+                        }
                     } else if (c == 'd') {
                         if (editor_delete_forward(&ed)) {
                             changed = true;
@@ -1033,23 +1219,25 @@ bool screen_editor_open(const char *api_path, bool is_new)
                     } else if (c == 'k') {
                         want_del_line = true;
                     } else if (c == 'e') {
+                        editor_undo_break_group(&ed);
                         editor_move_line_edge(&ed, true, in.kbd.shift);
                         changed = true;
                     }
                 } else if (!in.kbd.alt && in.kbd.ch >= 32 && in.kbd.ch <= 126) {
-                    if (editor_insert_bytes(&ed, &in.kbd.ch, 1)) {
+                    uint8_t grp = (in.kbd.ch == ' ') ? ED_GROUP_NONE : ED_GROUP_TYPE;
+                    if (editor_insert_bytes(&ed, &in.kbd.ch, 1, grp)) {
                         changed = true;
                     }
                 }
                 break;
             case KBD_KEY_ENTER:
-                if (editor_insert_bytes(&ed, "\n", 1)) {
+                if (editor_insert_bytes(&ed, "\n", 1, ED_GROUP_NONE)) {
                     changed = true;
                 }
                 break;
             case KBD_KEY_TAB: {
                 static const char spaces[EDITOR_TAB_WIDTH] = { ' ', ' ' };
-                if (editor_insert_bytes(&ed, spaces, EDITOR_TAB_WIDTH)) {
+                if (editor_insert_bytes(&ed, spaces, EDITOR_TAB_WIDTH, ED_GROUP_NONE)) {
                     changed = true;
                 }
                 break;
@@ -1230,6 +1418,7 @@ bool screen_editor_open(const char *api_path, bool is_new)
     }
 
     bool saved = ed.saved_once;
+    editor_undo_free_all(&ed);
     free(ed.buf);
     free(ed.line_starts);
     ui_dirty_all();

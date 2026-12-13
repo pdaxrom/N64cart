@@ -1076,6 +1076,7 @@ static void show_controls_help(void)
         "# Text Editor (Keyboard)\n"
         "{y}Arrows / Shift+Arr{w} Move cursor / Select text\n"
         "{y}Ctrl+A / C / X / V{w} Select all / Copy / Cut / Paste\n"
+        "{y}Ctrl+Z / Ctrl+Y{w}    Undo / Redo\n"
         "{y}Ctrl+L,R / Up,Dn{w}   Line start,end / Page up,down\n"
         "{y}Bksp / Ctrl+D,K{w}    Delete left / right / cut line\n"
         "{y}Ctrl+S, F2 / Esc{w}   Save / Exit (prompts if unsaved)\n"
