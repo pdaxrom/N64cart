@@ -14,12 +14,14 @@
 #include "syslog.h"
 #include "core/config.h"
 #include "core/file_ops.h"
+#include "core/keyboard.h"
 #include "core/rom_db.h"
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/rtc_util.h"
 #include "screens/screen_browser.h"
 #include "screens/screen_cpak.h"
+#include "screens/screen_editor.h"
 #include "screens/screen_rom_opts.h"
 #include "screens/screen_settings.h"
 #include "screens/screen_viewer.h"
@@ -611,6 +613,7 @@ enum {
     ACT_OPEN = 1,
     ACT_ROM_OPTS,
     ACT_VIEW_TEXT,
+    ACT_EDIT_TEXT,
     ACT_RESTORE_MPK,
     ACT_SET_BG,
     ACT_SET_AUTOBOOT,
@@ -625,14 +628,31 @@ enum {
     ACT_CLEAR_CLIP,
     ACT_RENAME,
     ACT_DELETE,
+    ACT_NEW_TEXT_FILE,
     ACT_NEW_FOLDER,
     ACT_CPAK_MGR,
 };
 
+static bool is_valid_new_filename(const char *name)
+{
+    if (!name || name[0] == '\0') {
+        return false;
+    }
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return false;
+    }
+    for (size_t i = 0; name[i] != '\0'; i++) {
+        if (name[i] == '/' || name[i] == '\\') {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_sel_t *bsel)
 {
-    const char *labels[18];
-    int actions[18];
+    const char *labels[20];
+    int actions[20];
     int count = 0;
 
     char lbl_copy[32];
@@ -644,6 +664,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
     const manager_config_t *cfg = config_get();
     bool has_entry = (e != NULL && !e->is_parent);
     bool locked = cfg->protect_files;
+    bool has_kbd = keyboard_is_connected();
     int marked = bsel->count;
     int clip_cnt = file_ops_clip_count();
     file_clip_mode_t clip_mode = file_ops_clip_mode();
@@ -683,6 +704,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
         labels[count] = "Clear Selection";
         actions[count++] = ACT_CLEAR_SEL;
         if (!locked) {
+            if (has_kbd) {
+                labels[count] = "New Text File";
+                actions[count++] = ACT_NEW_TEXT_FILE;
+            }
             labels[count] = "New Folder";
             actions[count++] = ACT_NEW_FOLDER;
         }
@@ -701,6 +726,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
             } else if (e->kind == FILE_KIND_TEXT) {
                 labels[count] = "View Text";
                 actions[count++] = ACT_VIEW_TEXT;
+                if (!locked && has_kbd) {
+                    labels[count] = "Open in Editor";
+                    actions[count++] = ACT_EDIT_TEXT;
+                }
             } else if (e->kind == FILE_KIND_MPK) {
                 if (!locked) {
                     labels[count] = "Restore to Pak";
@@ -764,6 +793,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
         }
 
         if (!locked) {
+            if (has_kbd) {
+                labels[count] = "New Text File";
+                actions[count++] = ACT_NEW_TEXT_FILE;
+            }
             labels[count] = "New Folder";
             actions[count++] = ACT_NEW_FOLDER;
         }
@@ -802,6 +835,13 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
 
     case ACT_VIEW_TEXT:
         view_text_file(e);
+        break;
+
+    case ACT_EDIT_TEXT:
+        if (screen_editor_open(e->path, false)) {
+            sel_clear(bsel);
+            ui_list_set_count(list, romfs_mgr_file_count());
+        }
         break;
 
     case ACT_RESTORE_MPK:
@@ -888,6 +928,45 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
     case ACT_DELETE:
         do_delete_items(e, list, bsel);
         break;
+
+    case ACT_NEW_TEXT_FILE: {
+        char fname[ROMFS_MAX_NAME_LEN];
+        fname[0] = '\0';
+        if (ui_input_text("New Text File", fname, sizeof(fname))) {
+            if (!is_valid_new_filename(fname)) {
+                ui_msgbox_error("Invalid Name", "Filename cannot contain / or \\", NULL);
+                break;
+            }
+            if (!strchr(fname, '.') && strlen(fname) + 4 < sizeof(fname)) {
+                romfs_mgr_safe_append(fname, sizeof(fname), ".txt");
+            }
+            char rel[ROMFS_MGR_PATH_MAX];
+            char api[ROMFS_MGR_PATH_MAX];
+            romfs_mgr_build_entry_path(fname, rel, sizeof(rel));
+            romfs_mgr_build_api_path(rel, api, sizeof(api));
+
+            bool is_dir = false;
+            if (romfs_mgr_exists(api, &is_dir)) {
+                if (is_dir) {
+                    ui_msgbox_error("New Text File", "A folder has that name!", fname);
+                    break;
+                }
+                if (ui_msgbox_confirm("File Exists", "Open existing file in editor?", fname)) {
+                    if (screen_editor_open(api, false)) {
+                        sel_clear(bsel);
+                        ui_list_set_count(list, romfs_mgr_file_count());
+                    }
+                }
+                break;
+            }
+
+            if (screen_editor_open(api, true)) {
+                sel_clear(bsel);
+                ui_list_set_count(list, romfs_mgr_file_count());
+            }
+        }
+        break;
+    }
 
     case ACT_NEW_FOLDER: {
         char folder_name[ROMFS_MAX_NAME_LEN];
@@ -991,7 +1070,15 @@ static void show_controls_help(void)
         "{c}Multi-select:{w} Mark items with {y}C-Right{w}, {y}Space{w}, or mouse {y}Middle Click{w}.\n"
         "{c}Copy / Move:{w} Stage 1 or N items to clipboard, open target folder, then {y}Paste{w}.\n"
         "{c}Delete:{w} Supports batch delete and recursive deletion of non-empty folders.\n"
+        "{c}Text Editor:{w} With keyboard attached, use {y}New Text File{w} or {y}Open in Editor{w}.\n"
         "{c}Tools:{w} Controller Pak manager (notes, backup, fsck, format).\n"
+        "\n"
+        "# Text Editor (Keyboard)\n"
+        "{y}Arrows / Shift+Arr{w} Move cursor / Select text\n"
+        "{y}Ctrl+A / C / X / V{w} Select all / Copy / Cut / Paste\n"
+        "{y}Ctrl+L,R / Up,Dn{w}   Line start,end / Page up,down\n"
+        "{y}Bksp / Ctrl+D,K{w}    Delete left / right / cut line\n"
+        "{y}Ctrl+S, F2 / Esc{w}   Save / Exit (prompts if unsaved)\n"
         "\n"
         "# Settings Window (Z)\n"
         "{y}D-Pad L/R{w}  Adjust value directly\n"

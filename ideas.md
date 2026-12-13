@@ -25,8 +25,10 @@
   - Аппаратный `EP0 STALL`, MS OS 1.0 Extended Properties (`DeviceInterfaceGUID`), многопакетные ответы EP0 IN (>64 B), стандартные USB-запросы (`GET_STATUS`, `GET_CONFIGURATION`, `GET_INTERFACE`, `SET_INTERFACE`, `CLEAR_FEATURE`).
 - [x] **Поддержка клавиатуры N64 Randnet (RND-001) и мыши N64 Mouse (NUS-017 / `usb2n64-adapter`)** (`aa88e73`, `c52ca8e`, `rom/src/core/keyboard.{h,c}`, `rom/src/core/mouse.{h,c}`)
   - Автообнаружение на портах 1–4, адаптивная экранная клавиатура с полноценным редактированием строки, программный курсор с per-FB save-under без мерцания, подменю **Mouse Settings** (скорость курсора и чувствительность колеса в `/n64cart.cfg`), унифицированные клики по `< >` / `^ v` и кликабельные кнопки нижней строки окон (`ui_footer_btn_t`).
-- [x] **Базовый файловый менеджер в `n64cart-manager`** (`rom/src/core/file_ops.{h,c}`, `rom/src/screens/screen_browser.c`, `rom/src/ui/ui_window.{h,c}`, `rom/src/ui/ui_msgbox.{h,c}`)
+- [x] **Базовый файловый менеджер в `n64cart-manager`** (`af6c24e`, `rom/src/core/file_ops.{h,c}`, `rom/src/screens/screen_browser.c`, `rom/src/ui/ui_window.{h,c}`, `rom/src/ui/ui_msgbox.{h,c}`)
   - Множественное выделение (`C-Right`, `Space`, СКМ, `Ctrl+A`), буфер обмена (`Copy`/`Move`/`Paste`, `Ctrl+C/X/V`), мгновенный O(1) перенос файлов и непустых папок, рекурсивное потоковое копирование с прогресс-баром, отменой и разрешением конфликтов имён, групповое и рекурсивное удаление (`Ctrl+D` / `F8`), префиксное обновление `/n64cart.cfg`.
+- [x] **Текстовый редактор в `n64cart-manager`** (`rom/src/screens/screen_editor.{h,c}`, `rom/src/screens/screen_browser.c`)
+  - Вызов через `New Text File` и `Open in Editor` (на текстовых файлах) при подключённой клавиатуре Randnet, редактирование файлов до 64 КБ, поддержка клавиатуры (`Ctrl+S`/`F2`, `Ctrl+D`, `Ctrl+K`, `Ctrl+Left/Right/Up/Down`, `Home`/`End`, `Esc`/`Ctrl+Q`) и мыши (позиционирование курсора кликом, скроллбар, колесо, кликабельный футер), запрос при несохранённых изменениях и автоперезагрузка `/n64cart.cfg`.
 
 ## В планах — программные улучшения
 

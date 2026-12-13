@@ -256,7 +256,7 @@ make -j
 - **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback), per-ROM overrides (`Start` -> `ROM Options...`) for **Save Type** and **TV Mode** (`Auto` / `NTSC` / `PAL` / `M-PAL`), and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
 - **Controller Pak manager (`.mpk`)** accessible from the context menu (`Start` -> `Controller Pak...`) or by opening any `.mpk` file: live Controller Pak detection on Ports 1–4, note listing, backup to `/saves/*.mpk`, verified restore from `.mpk`, filesystem check/repair (`fsck`), and format
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
-- **Plain text viewer** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB)
+- **Plain text viewer & editor** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB); when a Randnet keyboard is connected, the context menu also provides **New Text File** and **Open in Editor** (up to 64 KB, full line/cursor editing, mouse positioning/scrolling, unsaved prompt, and automatic reload when editing `/n64cart.cfg`)
 - **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
 - **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, LED/RGB brightness, **Mouse Settings** (active when an N64 mouse is connected: pointer speed and scroll wheel sensitivity), **Protect Files** (child-safe read-only mode), **Settings PIN** (optional 4-digit PIN to lock Settings), and System Information (manager version, cartridge firmware version/git hash, board/region, flash info, free space, RTC)
 - **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
@@ -283,6 +283,11 @@ Image Viewer|`C-Left` / `Z`|Toggle bottom hint bar
 Image Viewer|`B`|Return to browser
 Text Viewer|`D-Pad Up/Down`, `L` / `R`|Scroll line / page
 Text Viewer|`B` / `A`|Close viewer
+Text Editor|`Arrows`, `Shift+Arrows`, `Ctrl+A`|Move cursor, select text, select all
+Text Editor|`Ctrl+C` / `Ctrl+X` / `Ctrl+V`|Copy, cut (selection or current line), paste
+Text Editor|`Ctrl+Left/Right`, `Ctrl+Up/Down`|Line start/end, page up/down (hold `Shift` to extend selection)
+Text Editor|`Enter`, `Tab`, `Backspace`, `Ctrl+D`, `Ctrl+K`|Newline, spaces, delete left/right, cut line
+Text Editor|`Ctrl+S` / `F2`, `Esc` / `Ctrl+Q`, `F1`|Save file, exit (prompts if modified), help
 Autoboot|`B`|Cancel autoboot and open manager
 Autoboot|`A`|Launch autoboot ROM immediately
 Randnet Keyboard|`Arrows` / `Ctrl+Up,Down`|Navigate / Page up, down (any port)
