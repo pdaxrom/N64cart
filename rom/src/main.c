@@ -15,6 +15,7 @@
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/usb_mgr.h"
+#include "ext/shell_utils.h"
 #include "screens/screen_autoboot.h"
 #include "screens/screen_browser.h"
 #include "ui/ui_core.h"
@@ -41,6 +42,9 @@ int main(void)
     *(volatile uint32_t *)0xa4600028 = 0x12;
     *(volatile uint32_t *)0xa460002c = 0x07;
     *(volatile uint32_t *)0xa4600030 = 0x03;
+
+    /* Reset RSP/RDP immediately on startup in case a previous game left RCP active across warm reset */
+    reset_rcp();
 
     io_write(N64CART_LED_CTRL, 0);
 

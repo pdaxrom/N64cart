@@ -24,4 +24,6 @@ typedef struct {
 
 void set_force_tv(short int i);
 
+void reset_rcp(void);
+
 void simulate_boot(uint32_t cic_chip, uint8_t gBootCic);

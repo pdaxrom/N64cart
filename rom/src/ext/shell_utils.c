@@ -5,6 +5,7 @@
 #include <libdragon.h>
 #include <n64sys.h>
 #include "rom_defs.h"
+#include "syslog.h"
 
 //static u8 __attribute__((aligned(16))) dmaBuf[128*1024];
 //static volatile struct _PI_regs_s * const _PI_regs = (struct _PI_regs_s *)0xa4600000;
@@ -37,14 +38,123 @@ void set_force_tv(short int tv_type)
     force_tv = tv_type;
 }
 
+void reset_rcp(void)
+{
+    uint32_t dp_before = *DP_STATUS;
+
+    // Reset RSP to cold-boot state (N64 warm reset does not clear SP_SEMAPHORE,
+    // SP_PC, or SP_STATUS signal bits, which deadlocks ROMs like sodium64 that
+    // poll SP_SEMAPHORE without clearing it at startup)
+    *SP_STATUS = SP_WSTATUS_SET_HALT;
+    while (!(*SP_STATUS & SP_STATUS_HALTED)) {
+    }
+    *SP_STATUS = SP_WSTATUS_SET_HALT |
+                 SP_WSTATUS_CLEAR_BROKE |
+                 SP_WSTATUS_CLEAR_INTR |
+                 SP_WSTATUS_CLEAR_SSTEP |
+                 SP_WSTATUS_CLEAR_INTR_BREAK |
+                 SP_WSTATUS_CLEAR_SIG0 |
+                 SP_WSTATUS_CLEAR_SIG1 |
+                 SP_WSTATUS_CLEAR_SIG2 |
+                 SP_WSTATUS_CLEAR_SIG3 |
+                 SP_WSTATUS_CLEAR_SIG4 |
+                 SP_WSTATUS_CLEAR_SIG5 |
+                 SP_WSTATUS_CLEAR_SIG6 |
+                 SP_WSTATUS_CLEAR_SIG7;
+    *SP_SEMAPHORE = 0;
+    *SP_PC = 0;
+    while (*SP_STATUS & (SP_STATUS_DMA_BUSY | SP_STATUS_DMA_FULL | SP_STATUS_IO_BUSY)) {
+    }
+
+    // Reset RDP state cleanly (never set DP_WSTATUS_SET_FLUSH). First drain
+    // any active transfer while preserving XBUS_DMEM_DMA, resolve a dangling
+    // DP_START (START_VALID without END_VALID) via a 0-byte transfer, switch
+    // back to RDRAM mode, and finally flush DP_STATUS_BUSY/PIPE_BUSY with NOP
+    // padding + SYNC_FULL so the RDP returns to true idle.
+    *DP_STATUS = DP_WSTATUS_RESET_FREEZE;
+    for (int spin = 0; spin < 100000 && (*DP_STATUS & (DP_STATUS_END_VALID | DP_STATUS_DMA_BUSY)); spin++) {
+    }
+    if ((*DP_STATUS & (DP_STATUS_START_VALID | DP_STATUS_END_VALID)) == DP_STATUS_START_VALID) {
+        *DP_END = *DP_START;
+        for (int spin = 0; spin < 100000 && (*DP_STATUS & (DP_STATUS_START_VALID | DP_STATUS_END_VALID | DP_STATUS_DMA_BUSY)); spin++) {
+        }
+    }
+    *DP_STATUS = DP_WSTATUS_RESET_XBUS_DMEM_DMA |
+                 DP_WSTATUS_RESET_FREEZE |
+                 DP_WSTATUS_RESET_FLUSH |
+                 DP_WSTATUS_RESET_TMEM_COUNTER |
+                 DP_WSTATUS_RESET_PIPE_COUNTER |
+                 DP_WSTATUS_RESET_CMD_COUNTER |
+                 DP_WSTATUS_RESET_CLOCK_COUNTER;
+    if ((*DP_STATUS & (DP_STATUS_BUSY | DP_STATUS_PIPE_BUSY | DP_STATUS_TMEM_BUSY)) &&
+        !(*DP_STATUS & (DP_STATUS_START_VALID | DP_STATUS_END_VALID | DP_STATUS_DMA_BUSY))) {
+        static uint64_t __attribute__((aligned(16))) dp_idle_cmds[24];
+        volatile uint64_t *cmds = (volatile uint64_t *)UncachedAddr(dp_idle_cmds);
+        for (int i = 0; i < 23; i++) {
+            cmds[i] = 0;
+        }
+        cmds[23] = (uint64_t)0x29 << 56;
+        uint32_t phys = PhysicalAddr(dp_idle_cmds);
+        *DP_START = phys;
+        *DP_END = phys + sizeof(dp_idle_cmds);
+        for (int spin = 0; spin < 100000 && (*DP_STATUS & (DP_STATUS_BUSY | DP_STATUS_DMA_BUSY | DP_STATUS_PIPE_BUSY | DP_STATUS_END_VALID)); spin++) {
+        }
+        *DP_STATUS = DP_WSTATUS_RESET_TMEM_COUNTER |
+                     DP_WSTATUS_RESET_PIPE_COUNTER |
+                     DP_WSTATUS_RESET_CMD_COUNTER |
+                     DP_WSTATUS_RESET_CLOCK_COUNTER;
+        // Clear pending MI DP interrupt raised by SYNC_FULL
+        *(volatile uint32_t *)0xA4300000 = 0x0800;
+    }
+    if (dp_before & (DP_STATUS_BUSY | DP_STATUS_START_VALID | DP_STATUS_END_VALID)) {
+        syslog(LOG_INFO, "RDP reset: dp=%04lX -> %04lX",
+               (unsigned long)dp_before, (unsigned long)*DP_STATUS);
+    }
+}
+
 // void simulate_boot(u32 cic_chip, u8 gBootCic, u32 *cheat_lists[2])
 void simulate_boot(uint32_t cic_chip, uint8_t gBootCic)
 {
     short int gCheats = 0;
 
-    // Clear screen
+    reset_rcp();
+
+    // Reset CP0 status (clear SR/IM/IE) and invalidate all 32 TLB entries
+    C0_WRITE_STATUS((1 << 29) | (1 << 28) | (1 << 26));
+    asm __volatile__(".set noreorder;"
+                     "mtc0 $zero, $5;"
+                     "mtc0 $zero, $2;"
+                     "mtc0 $zero, $3;"
+                     "lui  $t0, 0x8000;"
+                     "li   $t1, 32;"
+                     "1: addiu $t1, $t1, -1;"
+                     "mtc0 $t1, $0;"
+                     "mtc0 $t0, $10;"
+                     "nop; nop;"
+                     "tlbwi;"
+                     "bnez $t1, 1b;"
+                     "addiu $t0, $t0, 0x2000;"
+                     : : : "$8", "$9", "memory");
+
+    // Write back OS_INFO (0x80000300..0x800003FF) before IPL3 invalidates D-cache
+    data_cache_hit_writeback((void *)0x80000300, 0x100);
+
+    // Silence AI, wait for any in-flight SI DMA, and clear pending interrupts
+    *(volatile uint32_t *)0xA4500000 = 0;
+    *(volatile uint32_t *)0xA4500004 = 0;
+    *(volatile uint32_t *)0xA4500008 = 0;
+    *(volatile uint32_t *)0xA450000C = 0;
+    for (int spin = 0; spin < 100000 && (*(volatile uint32_t *)0xA4800018 & 0x3); spin++) {
+    }
+    *(volatile uint32_t *)0xA4800018 = 0;
+    *(volatile uint32_t *)0xA430000C = 0x0555;
+    *(volatile uint32_t *)0xA4300000 = 0x0800;
+
+    // Shut down VI completely (clears 640x480 interlaced/serrate state)
+    for (int i = 0; i < 14; i++) {
+        ((volatile uint32_t *)0xA4400000)[i] = 0;
+    }
     IO_WRITE(VI_V_INTR, 0x3FF);
-    IO_WRITE(VI_H_VIDEO, 0);
     IO_WRITE(VI_V_CURRENT, 0);
 
     // Reset controller and clear interrupt

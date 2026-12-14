@@ -26,6 +26,7 @@
 #define N64CART_SKIP_AUTOBOOT_MAGIC   0x4E4F4142 /* "NOAB" */
 
 static uint8_t __attribute__((aligned(16))) save_data[131072];
+static uint16_t rom_lookup[ROMFS_FLASH_SECTOR * 4];
 
 static void calc_md5(uint8_t *buf, size_t size, uint8_t md5_out[16])
 {
@@ -142,11 +143,9 @@ bool rom_loader_inspect(const char *path, rom_info_t *info)
     return true;
 }
 
-static int detect_rom_cic_id(int fallback_cic_id)
+static int detect_rom_cic_id(uint16_t first_sector, int fallback_cic_id)
 {
-    n64cart_sram_unlock();
-    uint32_t rom_start = (pi_io_read(N64CART_ROM_LOOKUP) >> 16) << 12;
-    n64cart_sram_lock();
+    uint32_t rom_start = (uint32_t)first_sector << 12;
 
     romfs_mgr_flash_lock();
     flash_mode(0);
@@ -170,6 +169,46 @@ static int detect_rom_cic_id(int fallback_cic_id)
     default:
         return fallback_cic_id;
     }
+}
+
+static void append_filename_stem(char *dst, size_t dst_size, const char *filename)
+{
+    const char *dot = strrchr(filename, '.');
+    size_t stem_len = dot ? (size_t)(dot - filename) : strlen(filename);
+    size_t cur = strlen(dst);
+
+    if (cur + 1 >= dst_size) {
+        return;
+    }
+
+    size_t avail = dst_size - 1 - cur;
+    if (stem_len > avail) {
+        stem_len = avail;
+    }
+    memcpy(dst + cur, filename, stem_len);
+    dst[cur + stem_len] = '\0';
+}
+
+static void write_rom_lookup_table(const uint16_t *table)
+{
+    n64cart_sram_unlock();
+    for (uint32_t i = 0; i < ROMFS_FLASH_SECTOR * 4; i += 2) {
+        uint32_t data = ((uint32_t)table[i] << 16) | table[i + 1];
+        io_write(N64CART_ROM_LOOKUP + (i << 1), data);
+    }
+    n64cart_sram_lock();
+}
+
+static bool romfs_file_exists(const char *path)
+{
+    romfs_file file;
+    char api_path[ROMFS_MGR_PATH_MAX];
+    romfs_mgr_build_api_path(path, api_path, sizeof(api_path));
+    if (romfs_open_path(api_path, &file, NULL) != ROMFS_NOERR) {
+        return false;
+    }
+    romfs_close_file(&file);
+    return true;
 }
 
 static void swap_save_buffer(int save_size)
@@ -328,17 +367,10 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         return hdr_err;
     }
 
-    uint16_t rom_lookup[ROMFS_FLASH_SECTOR * 4];
+    const uint32_t max_entries = ROMFS_FLASH_SECTOR * 4;
     memset(rom_lookup, 0, sizeof(rom_lookup));
-    uint32_t map_size = romfs_read_map_table(rom_lookup, sizeof(rom_lookup) / 2, &file);
+    uint32_t map_size = romfs_read_map_table(rom_lookup, max_entries, &file);
     romfs_close_file(&file);
-
-    n64cart_sram_unlock();
-    for (uint32_t i = 0; i < map_size; i += 2) {
-        uint32_t data = ((uint32_t)rom_lookup[i] << 16) | rom_lookup[i + 1];
-        io_write(N64CART_ROM_LOOKUP + (i << 1), data);
-    }
-    n64cart_sram_lock();
 
     static const char *saves_dir = "/saves/";
     char save_name[64];
@@ -360,32 +392,40 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
             return "Can't open game ROM file!";
         }
 
-        memset(rom_lookup, 0, sizeof(rom_lookup));
-        uint32_t addon_map_size = romfs_read_map_table(rom_lookup, sizeof(rom_lookup) / 2, &file);
-        romfs_close_file(&file);
+        if ((romfs_mgr_has_ext(addon_name, "SMC") || romfs_mgr_has_ext(addon_name, "SFC")) &&
+                ((file.entry.size & 0x3ff) == 0x200)) {
+            romfs_close_file(&file);
+            syslog(LOG_ERR, "Headered SNES ROM rejected: %s (size=%lu)",
+                   addon_api, (unsigned long)file.entry.size);
+            return "Headered SNES ROM (strip 512B header)!";
+        }
 
         uint32_t offset = (uint32_t)addon_offset >> 12;
-        n64cart_sram_unlock();
-        for (uint32_t i = 0; i < addon_map_size; i += 2) {
-            uint32_t data = ((uint32_t)rom_lookup[i] << 16) | rom_lookup[i + 1];
-            io_write(N64CART_ROM_LOOKUP + ((i + offset) << 1), data);
+        if (offset >= max_entries || map_size > offset) {
+            romfs_close_file(&file);
+            syslog(LOG_ERR, "Emulator %s (pages=%lu) overlaps addon offset 0x%X",
+                   api_path, (unsigned long)map_size, (unsigned)addon_offset);
+            return "Emulator ROM overlaps addon offset!";
         }
-        n64cart_sram_lock();
+
+        uint32_t need_sectors = (file.entry.size + ROMFS_FLASH_SECTOR - 1) / ROMFS_FLASH_SECTOR;
+        uint32_t addon_map_size = romfs_read_map_table(&rom_lookup[offset],
+                                                       max_entries - offset, &file);
+        romfs_close_file(&file);
+
+        if (need_sectors > max_entries - offset || addon_map_size < need_sectors) {
+            syslog(LOG_ERR, "Addon ROM %s exceeds 64 MB PI map (need=%lu avail=%lu)",
+                   addon_api, (unsigned long)need_sectors, (unsigned long)(max_entries - offset));
+            return "Game ROM exceeds 64 MB PI map!";
+        }
 
         rom_detected = 1;
         save_type = addon_save_type;
         memset(save_name, 0, sizeof(save_name));
-        snprintf(save_name, sizeof(save_name), "%s%s", saves_dir, rom_name);
-        char *tmp = strrchr(save_name, '.');
-        if (tmp) {
-            *tmp = '\0';
-        }
+        snprintf(save_name, sizeof(save_name), "%s", saves_dir);
+        append_filename_stem(save_name, sizeof(save_name) - 4, rom_name);
         romfs_mgr_safe_append(save_name, sizeof(save_name) - 4, "-");
-        romfs_mgr_safe_append(save_name, sizeof(save_name) - 4, addon_name);
-        tmp = strrchr(save_name, '.');
-        if (tmp) {
-            *tmp = '\0';
-        }
+        append_filename_stem(save_name, sizeof(save_name) - 4, addon_name);
     } else {
         adv = rom_info.is_ed_header;
         rom_detected = rom_info.detected ? 1 : 0;
@@ -396,11 +436,8 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
                      saves_dir, rom_info.game_id, (unsigned)rom_info.revision);
         } else {
             memset(save_name, 0, sizeof(save_name));
-            snprintf(save_name, sizeof(save_name) - 5, "%s%s", saves_dir, rom_name);
-            char *tmp = strrchr(save_name, '.');
-            if (tmp) {
-                *tmp = '\0';
-            }
+            snprintf(save_name, sizeof(save_name), "%s", saves_dir);
+            append_filename_stem(save_name, sizeof(save_name) - 4, rom_name);
         }
         if (has_rom_opt && rom_opt.save_type != CONFIG_ROM_SAVE_AUTO) {
             save_type = rom_opt.save_type;
@@ -415,16 +452,13 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
 
     if ((!rom_detected || (adv && save_type == ROM_SAVE_NONE)) && default_save != ROM_SAVE_NONE) {
         memset(save_name, 0, sizeof(save_name));
-        snprintf(save_name, sizeof(save_name) - 5, "%s%s", saves_dir, rom_name);
-        char *tmp = strrchr(save_name, '.');
-        if (tmp) {
-            *tmp = '\0';
-        }
+        snprintf(save_name, sizeof(save_name), "%s", saves_dir);
+        append_filename_stem(save_name, sizeof(save_name) - 4, rom_name);
         save_type = default_save;
         rom_detected = 1;
     }
 
-    int detected_cic = detect_rom_cic_id(cic_id);
+    int detected_cic = detect_rom_cic_id(rom_lookup[0], cic_id);
     if (detected_cic != cic_id) {
         syslog(LOG_INFO, "IPL3 CIC override: table=%d -> detected=%d", cic_id, detected_cic);
         cic_id = detected_cic;
@@ -561,6 +595,8 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         n64cart_sram_lock();
     }
 
+    write_rom_lookup_table(rom_lookup);
+
     if (save_type == ROM_SAVE_FLASH_1M) {
         syslog(LOG_INFO, "switch to Flash RAM mode");
         n64cart_sram_256k(false);
@@ -601,6 +637,7 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
 
     joypad_close();
     display_close();
+    vi_close();
     usb_mgr_finish();
     disable_interrupts();
 
@@ -630,20 +667,28 @@ const char *rom_loader_launch(const char *path, rom_loader_status_cb_t on_status
         return run_rom_internal(path, NULL, 0, 0, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "NES")) {
-        return run_rom_internal("/emuls/neon64bu.rom", path, 0x200000, 6, on_status, user_data);
+        return run_rom_internal("/emuls/neon64bu.rom", path, 0x200000,
+                                ROM_SAVE_SRAM_768K, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "SFC") || romfs_mgr_has_ext(name, "SMC")) {
-        return run_rom_internal("/emuls/sodium64.z64", path, 0x200000, 2, on_status, user_data);
+        return run_rom_internal("/emuls/sodium64.z64", path, 0x200000,
+                                ROM_SAVE_SRAM_256K, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "GB")) {
-        return run_rom_internal("/emuls/gb.v64", path, 0x200000, 5, on_status, user_data);
+        const char *emu = romfs_file_exists("/emuls/gb.v64") ? "/emuls/gb.v64" : "/emuls/gbc.v64";
+        return run_rom_internal(emu, path, 0x200000, ROM_SAVE_FLASH_1M, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "GBC")) {
-        return run_rom_internal("/emuls/gbc.v64", path, 0x200000, 5, on_status, user_data);
+        const char *emu = romfs_file_exists("/emuls/gbc.v64") ? "/emuls/gbc.v64" : "/emuls/gb.v64";
+        return run_rom_internal(emu, path, 0x200000, ROM_SAVE_FLASH_1M, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "SMS") || romfs_mgr_has_ext(name, "GG") ||
             romfs_mgr_has_ext(name, "SG")) {
-        return run_rom_internal("/emuls/TotalSMS.z64", path, 0x200000, 6, on_status, user_data);
+        int save_type = romfs_mgr_has_ext(name, "SG") ? ROM_SAVE_NONE : ROM_SAVE_SRAM_256K;
+        const char *emu = romfs_file_exists("/emuls/smsPlus64.z64")
+                          ? "/emuls/smsPlus64.z64"
+                          : "/emuls/TotalSMS.z64";
+        return run_rom_internal(emu, path, 0x200000, save_type, on_status, user_data);
     }
 
     return "Unsupported ROM extension!";
@@ -668,16 +713,12 @@ bool rom_loader_reboot_manager(void)
         return false;
     }
 
-    uint16_t rom_lookup[ROMFS_FLASH_SECTOR * 4];
     memset(rom_lookup, 0, sizeof(rom_lookup));
-    uint32_t map_size = romfs_read_map_table(rom_lookup, sizeof(rom_lookup) / 2, &file);
+    romfs_read_map_table(rom_lookup, ROMFS_FLASH_SECTOR * 4, &file);
     romfs_close_file(&file);
 
+    write_rom_lookup_table(rom_lookup);
     n64cart_sram_unlock();
-    for (uint32_t i = 0; i < map_size; i += 2) {
-        uint32_t data = ((uint32_t)rom_lookup[i] << 16) | rom_lookup[i + 1];
-        io_write(N64CART_ROM_LOOKUP + (i << 1), data);
-    }
     io_write(N64CART_RMRAM, 0);
     io_write(N64CART_RMRAM + 4, 0);
     io_write(N64CART_RMRAM + N64CART_RMRAM_FLAGS_OFF, N64CART_SKIP_AUTOBOOT_MAGIC);
@@ -690,6 +731,7 @@ bool rom_loader_reboot_manager(void)
 
     joypad_close();
     display_close();
+    vi_close();
     usb_mgr_finish();
     disable_interrupts();
 
