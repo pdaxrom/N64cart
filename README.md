@@ -341,6 +341,17 @@ Key|Values|Description
 `settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; when set, `/n64cart.cfg` is hidden in the on-console browser, while remaining accessible from a PC over USB to view or clear the PIN if forgotten (default: empty)
 `rom_opt`|`<path>\|<save>\|<tv>`|Optional per-ROM override lines (repeatable, up to 32 entries) setting Save Type (`auto`, `none`, `sram256k`, `sram768k`, `sram1m`, `fram1m`, `eep4k`, `eep16k`) and TV Mode (`auto`, `ntsc`, `pal`, `mpal`) for a specific ROM path
 
+### Emulators
+
+`n64cart-manager` can launch 8-bit and 16-bit console ROMs directly through N64 emulator binaries placed in `/emuls/` on the cartridge flash. Each game ROM is mapped at offset `0x200000` in the cartridge address space, and battery saves are persisted under `/saves/<emulator>-<rom-name>.*` on console Reset.
+
+System|Extensions|Emulator ROM in `/emuls/`|Save Type|Notes
+------|----------|-------------------------|---------|-----
+NES|`.nes`|`neon64bu.rom`|768 Kbit SRAM (96 KB)|Neon64
+SNES|`.sfc`, `.smc`|`sodium64.z64`|256 Kbit SRAM (32 KB)|Headerless ROMs only (512-byte copier headers are rejected); recommended build: [pdaxrom/sodium64 (`n64cart_fixes`)](https://github.com/pdaxrom/sodium64/tree/n64cart_fixes)
+Game Boy / Color|`.gb`, `.gbc`|`gb.v64` / `gbc.v64`|1 Mbit FlashRAM (128 KB)|GB64 v3.2; falls back between `gb.v64` and `gbc.v64` automatically
+Master System / Game Gear / SG-1000|`.sms`, `.gg`, `.sg`|`smsPlus64.z64`|256 Kbit SRAM (32 KB) for SMS/GG, None for SG-1000|Recommended build: [pdaxrom/smsplus64 (`n64cart_fixes`)](https://github.com/pdaxrom/smsplus64/tree/n64cart_fixes) with native N64cart ROMFS & SRAM support
+
 ## Cartridge utility
 
 The utility formats cartridge memory and reads and writes files. Use it to upload ROMs or change the background image.
