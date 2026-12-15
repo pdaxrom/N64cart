@@ -1,6 +1,7 @@
 # N64cart - N64 flash cartridge
 
 * [Intro](#intro)
+* [Documentation](#documentation)
 * [Concept](#concept)
   * [Project files](#project-files)
   * [Features](#features)
@@ -10,9 +11,6 @@
   * [Assembly notes](#assembly-notes)
 * [Build firmware](#build-firmware)
 * [Build ROM Manager](#build-rom-manager)
-* [ROM Manager](#rom-manager)
-  * [Controls](#controls)
-  * [Configuration](#configuration)
 * [Cartridge utility](#cartridge-utility)
   * [Build](#build)
   * [How to use](#how-to-use)
@@ -31,6 +29,11 @@ N64cart is an inexpensive N64 flash cartridge you can build at home. The hardwar
 The N64 cartridge connector footprint for Eagle CAD comes from [SummerCart64](https://github.com/Polprzewodnikowy/SummerCollection).
 
 The N64 ROM boot code is derived from [N64FlashcartMenu](https://github.com/Polprzewodnikowy/N64FlashcartMenu) and [N64 DreamOS ROM](https://github.com/khill25/Dreamdrive64/tree/main/sw/n64).
+
+## Documentation
+
+- **[ROM Manager User Guide](docs/ROM_MANAGER.md)** — complete `n64cart-manager` reference: controls (controller, Randnet keyboard, N64 mouse), file manager, ROM options, GameShark cheats, emulators, Controller Pak manager, image/text viewers & editor, settings, and `/n64cart.cfg`.
+- **[libdragon & Hardware GDB Guide](docs/LIBDRAGON_GDB.md)** — building and using the N64cart-adapted [libdragon (`n64cart_support`)](https://github.com/pdaxrom/libdragon/tree/n64cart_support) fork, native hardware & `romfs:/` APIs, UART logging, and live hardware debugging with `mips64-elf-gdb`.
 
 ## Concept
 
@@ -65,14 +68,16 @@ The [romfs](fw/romfs) filesystem maps the sectors of stored files into a contigu
 ### Features
 
 - One LED controlled by the N64, with WS2812 RGB support on PCB version 3 (not available on PicoCart64-lite)
-- A UART port accessible from the N64 (not available on PicoCart64-lite)
+- A 115200 8N1 UART port accessible from the N64 with a 4 KB RP2040 SRAM TX ring buffer, quiet mode, and hardware RX -> `N64_INT` interrupt (not available on PicoCart64-lite)
 - USB passthrough to the N64
+- Automatic NTSC / PAL CIC region switching (one firmware build works on NTSC, PAL, and PAL-M consoles)
 - Emulation of 4/16 Kbit EEPROM
 - Emulation of 256 Kbit / 768 Kbit / 1 Mbit SRAM (with 32 KB address mirroring in 256 Kbit mode via `SYS_CTRL` `SRAM_256K`)
 - Emulation of 1 Mbit FlashRAM (MX29L1100)
-- Emulation of Joybus RTC (auto-synced from host via `usb-romfs` / `ROMFS Manager` or set manually in ROM Manager; persists across warm/watchdog reboots while powered and resets on full power-off)
-- On-console ROM Manager (v2) with file/folder browser, built-in image and text viewers, autoboot, configurable resolution, window opacity, and RGB LED control
-- A USB utility for accessing files on the cartridge's flash chip
+- Emulation of Joybus RTC & PI-RTC (auto-synced from host via `usb-romfs` / `ROMFS Manager` or set manually in ROM Manager; persists across warm/watchdog reboots while powered and resets on full power-off)
+- On-console [ROM Manager (`n64cart-manager`)](docs/ROM_MANAGER.md) with file manager, GameShark cheats, 8/16-bit emulators, Controller Pak manager, image/text viewers & editor, and gamepad/keyboard/mouse support
+- Native [libdragon support & hardware GDB server stub](docs/LIBDRAGON_GDB.md) over UART
+- Host USB CLI (`usb-romfs`) and Qt GUI (`ROMFS Manager`) utilities for managing files on flash
 
 ### Memory mapping
 
@@ -248,145 +253,7 @@ cmake ..
 make -j
 ```
 
-## ROM Manager
-
-`n64cart-manager` (v2) runs on the N64 and provides an on-console interface for managing files and launching ROMs stored in ROMFS:
-
-- **File & folder manager** with long-filename marquee scrolling, file/directory info (recursive size & item count), multi-select marking, Cut/Copy/Paste clipboard (instant O(1) metadata moves for files and folders, streaming recursive copy with progress bar, free-space check, cancellation, and overwrite/skip conflict resolution), folder creation, renaming, and batch / recursive deletion
-- **Input support** for standard N64 controllers, **Randnet Keyboard (RND-001)** on any port (adaptive on-screen keyboard that hides automatically on keyboard typing, full cursor-based line editing, and file manager shortcuts), and **N64 Mouse (NUS-017 / `usb2n64-adapter`)** on any port (flicker-free software cursor, clickable window footer buttons, `< >` / `^ v` arrow clicks, scrollbar & RGB slider dragging, wheel scrolling, and a live **Mouse Settings** submenu)
-- **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback), per-ROM overrides (`Start` -> `ROM Options...`) for **Save Type** and **TV Mode** (`Auto` / `NTSC` / `PAL` / `M-PAL`), **GameShark cheat codes** (`Start` -> `Cheats...` or from `ROM Options...`), and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
-- **Controller Pak manager (`.mpk`)** accessible from the context menu (`Start` -> `Controller Pak...`) or by opening any `.mpk` file: live Controller Pak detection on Ports 1–4, note listing, backup to `/saves/*.mpk`, verified restore from `.mpk`, filesystem check/repair (`fsck`), and format
-- **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
-- **Plain text viewer & editor** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`, `.cht`) and *View as Text* for any file (up to 16 KB); when a Randnet keyboard is connected, the context menu also provides **New Text File** and **Open in Editor** (up to 64 KB, full line/cursor editing, mouse positioning/scrolling, unsaved prompt, and automatic reload when editing `/n64cart.cfg`)
-- **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
-- **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, LED/RGB brightness, **Mouse Settings** (active when an N64 mouse is connected: pointer speed and scroll wheel sensitivity), **Protect Files** (child-safe read-only mode), **Settings PIN** (optional 4-digit PIN to lock Settings), and System Information (manager version, cartridge firmware version/git hash, board/region, flash info, free space, RTC)
-- **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
-
-### Controls
-
-Context|Button|Action
--------|------|------
-File Browser|`D-Pad Up/Down`|Move selection
-File Browser|`L` / `R`|Page up / down
-File Browser|`A`|Open folder, run ROM, restore `.mpk`, view image or text file
-File Browser|`B`|Go to parent folder (or clear selection in root)
-File Browser|`C-Right`|Mark / unmark item for batch Copy, Move, or Delete
-File Browser|`Start` / `C-Down`|Open file & folder context menu (Copy, Move, Paste, Delete, Rename, etc.)
-File Browser|`Z`|Open Settings
-File Browser|`C-Up`|Show Controls & Help
-File Browser|`C-Left`|Hide/show UI (view wallpaper)
-Settings|`D-Pad Left/Right`|Adjust value (hold to accelerate on opacity/LED)
-Settings|`A`|Edit / open sub-dialog (including Mouse Settings when mouse connected)
-Settings|`B`|Save settings to `/n64cart.cfg` and return
-Settings|`Z`|Cancel and exit without saving
-Image Viewer|`A` / `Start`|Options (*Set as Background*)
-Image Viewer|`C-Left` / `Z`|Toggle bottom hint bar
-Image Viewer|`B`|Return to browser
-Text Viewer|`D-Pad Up/Down`, `L` / `R`|Scroll line / page
-Text Viewer|`B` / `A`|Close viewer
-Text Editor|`Arrows`, `Shift+Arrows`, `Ctrl+A`|Move cursor, select text, select all
-Text Editor|`Ctrl+C` / `Ctrl+X` / `Ctrl+V`|Copy, cut (selection or current line), paste
-Text Editor|`Ctrl+Z` / `Ctrl+Y`|Undo / Redo (up to 64 edit steps)
-Text Editor|`Ctrl+Left/Right`, `Ctrl+Up/Down`|Line start/end, page up/down (hold `Shift` to extend selection)
-Text Editor|`Enter`, `Tab`, `Backspace`, `Ctrl+D`, `Ctrl+K`|Newline, spaces, delete left/right, cut line
-Text Editor|`Ctrl+S` / `F2`, `Esc` / `Ctrl+Q`, `F1`|Save file, exit (prompts if modified), help
-Cheats|`A` / `C-Right` / `Space` / `Left Click`|Toggle cheat on/off
-Cheats|`Start`|Launch ROM with currently toggled cheats
-Cheats|`C-Down` / `Tab` / `F2` / `Right Click`|Cheat actions (Add, View, Delete, All On/Off, Save, Edit `.cht`)
-Cheats|`C-Up` / `F1`|Show Cheats Help & supported code types
-Cheats|`B` / `Z`|Return (prompts to save modified defaults)
-Autoboot|`B`|Cancel autoboot and open manager
-Autoboot|`A`|Launch autoboot ROM immediately
-Randnet Keyboard|`Arrows` / `Ctrl+Up,Down`|Navigate / Page up, down (any port)
-Randnet Keyboard|`Enter` / `Esc`, `Backspace`|Open / Back (Cancel)
-Randnet Keyboard|`Space` / `Ctrl+A`|Mark item / Select all
-Randnet Keyboard|`Ctrl+C` / `Ctrl+X` / `Ctrl+V`|Copy / Cut (Move) / Paste
-Randnet Keyboard|`Ctrl+D` / `F8`|Delete selected item(s)
-Randnet Keyboard|`Tab` / `F2`, `F1`, `F10`, `F5`|Context menu, Help, Settings, Hide UI
-N64 Mouse|`Left Click` / `Double Click`|Select item, click footer buttons & `< >` arrows, drag sliders / Open or run (any port)
-N64 Mouse|`Right Click`|Context menu (on item or empty list area) / Back / Cancel
-N64 Mouse|`Middle Click` / `Wheel`|Mark / unmark item in browser / Scroll lists and adjust values
-
-### Configuration
-
-Settings are stored in `/n64cart.cfg` on the cartridge flash (created automatically when saving from Settings, or editable on a PC and uploaded via `usb-romfs` / `ROMFS Manager`):
-
-```ini
-# n64cart-manager configuration
-default_save=sram256k
-background=
-autoboot=
-autoboot_delay_ms=1500
-resolution=auto
-ui_opacity=70
-led_r=0
-led_g=0
-led_b=0
-mouse_speed=5
-mouse_wheel=5
-screensaver_min=0
-screensaver_mode=signal_off
-protect_files=0
-settings_pin=
-```
-
-Key|Values|Description
----|------|-----------
-`default_save`|`sram256k`, `sram768k`, `sram1m`, `fram1m`, `eep4k`, `eep16k`, `none`|Fallback save type for ROMs without a known save type (default: `sram256k`)
-`background`|Path, empty, or `none`|Wallpaper image path; empty uses `/background.jpg` if present, `none` disables wallpaper
-`autoboot`|Path or empty|ROM path to boot automatically on power-on
-`autoboot_delay_ms`|`500`–`5000`|Autoboot cancel countdown in milliseconds (default: `1500`)
-`resolution`|`auto`, `640x480`, `320x240`|UI resolution (`auto` selects `640x480` with Expansion Pak and `320x240` on 4 MB systems)
-`ui_opacity`|`0`–`100`|UI window background opacity in percent (default: `70`)
-`led_r`, `led_g`, `led_b`|`0`–`100`|Cartridge RGB LED channel brightness in percent (default: `0`)
-`mouse_speed`|`1`–`10`|N64 mouse pointer speed from `0.125×` to `1.5×` (default: `5` = `0.5×`)
-`mouse_wheel`|`1`–`10`|N64 mouse scroll wheel sensitivity / repeat rate (default: `5`)
-`screensaver_min`|`0` (`off`), `1`, `3`, `5`, `10`, `15`, `30`|Idle timeout in minutes before turning off display output (default: `0` / Off)
-`screensaver_mode`|`signal_off`, `black`|`signal_off` disables VI sync so monitors/TVs enter standby; `black` blanks the frame while keeping video sync (default: `signal_off`)
-`protect_files`|`0`, `1`|When `1`, disables creating, renaming, and deleting files/folders and menu config changes (default: `0`)
-`settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; when set, `/n64cart.cfg` is hidden in the on-console browser, while remaining accessible from a PC over USB to view or clear the PIN if forgotten (default: empty)
-`rom_opt`|`<path>\|<save>\|<tv>`|Optional per-ROM override lines (repeatable, up to 32 entries) setting Save Type (`auto`, `none`, `sram256k`, `sram768k`, `sram1m`, `fram1m`, `eep4k`, `eep16k`) and TV Mode (`auto`, `ntsc`, `pal`, `mpal`) for a specific ROM path
-
-### Cheats (GameShark)
-
-`n64cart-manager` includes a built-in GameShark boot patcher and runtime MIPS code engine for commercial N64 ROMs (CIC-6101, 6102, 6103, 6105, and 6106 IPL3, supporting both 4 MB and 8 MB Expansion Pak consoles).
-
-Cheat files are plain-text `.cht` files stored under `/cheats/` on the cartridge flash. When opening **Cheats...** (from a ROM's context menu or **ROM Options...**) or launching an N64 ROM directly with `A`, the manager searches in order:
-
-1. `/cheats/<rom-filename-without-ext>.cht`
-2. `/cheats/<GameID>.cht` (e.g. `/cheats/NSME.cht` for Super Mario 64 USA)
-3. `/cheats/<GameID3>.cht` (region-independent 3-character ID, e.g. `/cheats/NSM.cht`)
-
-Prefix a cheat section name with `*` (or `+`) to enable it by default whenever the ROM is launched normally with `A`. Both bracketed (`[Cheat Name]`) and EverDrive64-style plain headings are supported:
-
-```ini
-[*Infinite Lives]
-8033B21D 0063
-
-[Moon Jump (Hold L)]
-D033AFA1 0020
-8133B17C 4200
-```
-
-Supported GameShark code types:
-
-- **In-game writes:** `80` / `A0` (8-bit cached/uncached), `81` / `A1` (16-bit cached/uncached)
-- **Conditionals:** `D0` / `D1` (8/16-bit equal), `D2` / `D3` (8/16-bit not-equal)
-- **Repeaters / Patch codes:** `5000CCII VVVV` followed by an `80`/`81`/`A0`/`A1` write
-- **Boot-time codes:** `F0` / `F1` (one-shot 8/16-bit write before game start with cache sync), `EE` (disable Expansion Pak / force 4 MB `osMemSize`), `FF` (override permanent runtime code engine address)
-
-From the on-console **Cheats** screen you can toggle cheats, launch immediately (`Start`), save default-enabled states back to `/cheats/`, add new cheats using the on-screen or Randnet keyboard, view full hex code lines, delete entries, or edit the `.cht` file directly in the built-in text editor (when a Randnet keyboard is connected). If only boot-time (`F0`/`F1`/`EE`) cheats are active, the runtime exception hook is skipped completely for zero in-game overhead.
-
-### Emulators
-
-`n64cart-manager` can launch 8-bit and 16-bit console ROMs directly through N64 emulator binaries placed in `/emuls/` on the cartridge flash. Each game ROM is mapped at offset `0x200000` in the cartridge address space, and battery saves are persisted under `/saves/<emulator>-<rom-name>.*` on console Reset.
-
-System|Extensions|Emulator ROM in `/emuls/`|Save Type|Notes
-------|----------|-------------------------|---------|-----
-NES|`.nes`|`neon64bu.rom`|768 Kbit SRAM (96 KB)|Neon64
-SNES|`.sfc`, `.smc`|`sodium64.z64`|256 Kbit SRAM (32 KB)|Headerless ROMs only (512-byte copier headers are rejected); recommended build: [pdaxrom/sodium64 (`n64cart_fixes`)](https://github.com/pdaxrom/sodium64/tree/n64cart_fixes)
-Game Boy / Color|`.gb`, `.gbc`|`gb.v64` / `gbc.v64`|1 Mbit FlashRAM (128 KB)|GB64 v3.2; falls back between `gb.v64` and `gbc.v64` automatically
-Master System / Game Gear / SG-1000|`.sms`, `.gg`, `.sg`|`smsPlus64.z64`|256 Kbit SRAM (32 KB) for SMS/GG, None for SG-1000|Recommended build: [pdaxrom/smsplus64 (`n64cart_fixes`)](https://github.com/pdaxrom/smsplus64/tree/n64cart_fixes) with native N64cart ROMFS & SRAM support
+For controls, file manager features, GameShark cheats, emulators, Controller Pak tools, settings, and `/n64cart.cfg` options, see the **[ROM Manager User Guide](docs/ROM_MANAGER.md)**.
 
 ## Cartridge utility
 
