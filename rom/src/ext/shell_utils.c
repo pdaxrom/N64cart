@@ -112,10 +112,32 @@ void reset_rcp(void)
     }
 }
 
-// void simulate_boot(u32 cic_chip, u8 gBootCic, u32 *cheat_lists[2])
-void simulate_boot(uint32_t cic_chip, uint8_t gBootCic)
+extern const uint8_t gs_patcher_start[];
+extern const uint8_t gs_code_engine_start[];
+extern const uint8_t gs_code_engine_end[];
+
+static bool has_cheat_codes(const uint32_t *codes)
 {
-    short int gCheats = 0;
+    return codes && (codes[0] != 0 || codes[1] != 0);
+}
+
+static bool has_ee_code(const uint32_t *boot_codes)
+{
+    if (!boot_codes) {
+        return false;
+    }
+    for (int i = 0; boot_codes[i] != 0 || boot_codes[i + 1] != 0; i += 2) {
+        if ((boot_codes[i] >> 24) == 0xEE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void simulate_boot_cheats(uint32_t cic_chip, uint8_t gBootCic,
+                          const uint32_t *boot_codes, const uint32_t *ingame_codes)
+{
+    uint32_t j_patcher_instr = 0;
 
     reset_rcp();
 
@@ -188,30 +210,51 @@ void simulate_boot(uint32_t cic_chip, uint8_t gBootCic)
         //      */
         TV_TYPE = MIN((~force_tv - 1) & 3, 2);
     }
-    // if (gCheats) {
-    //     // Copy patcher into a memory location where it will not be overwritten
-    //     void *patcher = (void*)0x80700000; // Temporary patcher location
-    //     u32 patcher_length = &&patcher_end - &&patcher_start;
-    //     memcpy(patcher, &&patcher_start, patcher_length);
+    if (has_cheat_codes(boot_codes) || has_cheat_codes(ingame_codes)) {
+        uint32_t mem_size = get_memory_size();
+        uint32_t patcher_addr = (mem_size >= 0x800000) ? 0x80700000 : 0x803E0000;
+        uint32_t perm_engine_addr = (mem_size >= 0x800000 && !has_ee_code(boot_codes))
+                                    ? 0x807C5C00 : 0x803F8000;
 
-    //     // Copy code lists into memory, behind the patcher
-    //     u32 *p = patcher + patcher_length;
-    //     *(u32**)0xA06FFFFC = p; // Save temporary code list location
-    //     for (int i = 0; i < 2; i++) {
-    //         int j = -2;
-    //         do {
-    //             j += 2;
-    //             patcher_length += 8;
+        uint32_t total_engine_bytes = (uint32_t)(gs_code_engine_end - gs_patcher_start);
+        uint32_t engine_offset = (uint32_t)(gs_code_engine_start - gs_patcher_start);
+        uint32_t engine_len = (uint32_t)(gs_code_engine_end - gs_code_engine_start);
+        uint32_t aligned_bytes = (total_engine_bytes + 7) & ~7;
 
-    //             *p++ = cheat_lists[i][j];
-    //             *p++ = cheat_lists[i][j + 1];
-    //         } while (cheat_lists[i][j] || cheat_lists[i][j + 1]);
-    //     }
+        uint32_t *hdr = (uint32_t *)(uintptr_t)(patcher_addr - 16);
+        uint8_t *dst = (uint8_t *)(uintptr_t)patcher_addr;
+        memcpy(dst, gs_patcher_start, total_engine_bytes);
 
-    //     // Write cache to physical memory and invalidate
-    //     data_cache_hit_writeback(patcher, patcher_length);
-    //     inst_cache_hit_invalidate(patcher, patcher_length);
-    // }
+        uint32_t *p = (uint32_t *)(dst + aligned_bytes);
+        hdr[0] = engine_offset;
+        hdr[1] = engine_len;
+        hdr[2] = perm_engine_addr;
+        hdr[3] = (uint32_t)(uintptr_t)p;
+
+        if (boot_codes) {
+            for (int i = 0; boot_codes[i] != 0 || boot_codes[i + 1] != 0; i += 2) {
+                *p++ = boot_codes[i];
+                *p++ = boot_codes[i + 1];
+            }
+        }
+        *p++ = 0;
+        *p++ = 0;
+
+        if (ingame_codes) {
+            for (int i = 0; ingame_codes[i] != 0 || ingame_codes[i + 1] != 0; i += 2) {
+                *p++ = ingame_codes[i];
+                *p++ = ingame_codes[i + 1];
+            }
+        }
+        *p++ = 0;
+        *p++ = 0;
+
+        uint32_t flush_len = (uint32_t)((uint8_t *)p - (uint8_t *)hdr);
+        data_cache_hit_writeback(hdr, flush_len);
+        inst_cache_hit_invalidate(dst, total_engine_bytes);
+
+        j_patcher_instr = 0x08000000 | ((patcher_addr & 0x0FFFFFFF) >> 2);
+    }
 
     // Start game via CIC boot code
     asm __volatile__(".set noreorder;" "lui    $t0, 0x8000;"
@@ -234,8 +277,12 @@ void simulate_boot(uint32_t cic_chip, uint8_t gBootCic)
                      "1:" "lw     $t0, 0x0040($a1);" "addiu  $a1, $a1, 4;" "sw     $t0, 0x0000($a0);" "addiu  $a2, $a2, -4;" "bnez   $a2, 1b;" "addiu  $a0, $a0, 4;"
                      // Boot with or without cheats enabled?
                      "beqz   %1, 2f;"
-                     // Patch CIC boot code
-                     "lui    $a1, %%hi(cic_patch_offsets);" "addu   $a1, $a1, %0;" "lbu    $a1, %%lo(cic_patch_offsets)($a1);" "addu   $a0, $t3, $a1;" "lui    $a1, 0x081C;"    // "j 0x80700000"
+                     "nop;"
+                     // Patch CIC boot code jump with j <patcher_addr>
+                     "lui    $a1, %%hi(cic_patch_offsets);" "addu   $a1, $a1, %0;" "lbu    $a1, %%lo(cic_patch_offsets)($a1);"
+                     "beqz   $a1, 2f;"
+                     "addu   $a0, $t3, $a1;"
+                     "move   $a1, %1;"
                      "ori    $a2, $zero, 0x06;" "bne    %0, $a2, 1f;" "lui    $a2, 0x8188;" "ori    $a2, $a2, 0x764A;" "xor    $a1, $a1, $a2;"  // CIC-NUS-6106 encryption
                      "1:" "sw     $a1, 0x0700($a0);"    // Patch CIC boot code with jump
                      // Patch CIC boot code to disable checksum failure halt
@@ -264,131 +311,14 @@ void simulate_boot(uint32_t cic_chip, uint8_t gBootCic)
                      // These instructions are copied to RSP IMEM; we don't execute them.
                      "imem_start:" "lui    $t5, 0xBFC0;" "1:" "lw     $t0, 0x07FC($t5);" "addiu  $t5, $t5, 0x07C0;" "andi   $t0, $t0, 0x0080;" "bnezl  $t0, 1b;" "lui    $t5, 0xBFC0;" "lw     $t0, 0x0024($t5);" "lui    $t3, 0xB000;":        // outputs
                      :"r"(cic_chip),    // inputs
-                     "r"(gCheats)
+                     "r"(j_patcher_instr)
                      :"$4", "$5", "$6", "$8",   // clobber
                      "$11", "$19", "$20", "$21", "$22", "$23", "memory");
 
-    asm __volatile__(".set noat;" ".set noreorder;"
-                     // Installs general exception handler, router, and code engine
-                     "patcher:" "lui    $t5, 0x8070;"   // Start of temporary patcher location
-                     "lui    $t6, 0x8000;"      // Start of cached memory
-                     "li     $t7, 0x007FFFFF;"  // Address mask
-                     "li     $t8, 0x807C5C00;"  // Permanent code engine location
-//      "lw     $t9, 0xFFFC($t5);"      // Assembles incorrectly (gcc sucks)
-                     "addiu  $t9, $t5, -4;"     // Go to hell, gcc!
-                     "lw     $t9, 0x0000($t9);" // Get temporary code lists location
-                     "1:"
-                     // Apply boot-time cheats
-                     "lw     $v0, 0x0000($t9);"
-                     "bnez   $v0, 2f;"
-                     "lw     $v1, 0x0004($t9);"
-                     "beqz   $v1, 1f;"
-                     "2:"
-                     "addiu  $t9, $t9, 0x0008;"
-                     "srl    $t2, $v0, 24;"
-                     "li     $at, 0xEE;"
-                     "beq    $t2, $at, 5f;"
-                     "li     $at, 0xF0;" "and    $v0, $v0, $t7;" "beq    $t2, $at, 4f;" "or     $v0, $v0, $t6;" "li     $at, 0xF1;" "beq    $t2, $at, 3f;" "nop;"
-                     // Apply FF code type
-                     "li     $at, 0xFFFFFFFC;"  // Mask address
-                     "b      1b;" "and    $t8, $v0, $at;"       // Update permanent code engine location
-                     "3:"
-                     // Apply F1 code type
-                     "b      1b;" "sh     $v1, 0x0000($v0);" "4:"
-                     // Apply F0 code type
-                     "b      1b;" "sb     $v1, 0x0000($v0);" "5:"
-                     // Apply EE code type
-                     "lui    $v0, 0x0040;" "sw     $v0, 0x0318($t6);" "b      1b;" "sw     $v0, 0x03F0($t6);" "1:"
-                     // Install General Exception Handler
-                     "srl    $at, $t8, 2;" "and    $v0, $at, $t7;" "lui    $at, 0x0800;" "or     $v0, $v0, $at;"        // Jump to code engine
-                     "sw     $v0, 0x0180($t6);" "sw     $zero, 0x0184($t6);"
-                     // Install code engine to permanent location
-                     "sw     $t8, 0x0188($t6);" // Save permanent code engine location
-                     "la     $at, %%lo(patcher);" "la     $v0, %%lo(code_engine_start);" "la     $v1, %%lo(code_engine_end);" "subu   $at, $v0, $at;"   // Get patcher length
-                     "subu   $v1, $v1, $v0;"    // Get code engine length
-                     "addu   $v0, $t5, $at;"    // Get temporary code engine location
-                     "1:" "lw     $at, 0x0000($v0);" "addiu  $v1, $v1, -4;" "sw     $at, 0x0000($t8);" "addiu  $v0, $v0, 4;" "bgtz   $v1, 1b;" "addiu  $t8, $t8, 4;" "sw     $t8, 0x018C($t6);" // Save permanent code list location
-                     "1:"
-                     // Install in-game code list
-                     "lw     $v0, 0x0000($t9);"
-                     "lw     $v1, 0x0004($t9);"
-                     "addiu  $t9, $t9, 8;" "sw     $v0, 0x0000($t8);" "sw     $v1, 0x0004($t8);" "bnez   $v0, 1b;" "addiu  $t8, $t8, 8;" "bnez   $v1, 1b;" "nop;"
-                     // Write cache to physical memory and invalidate (GEH)
-                     "ori    $t0, $t6, 0x0180;" "li     $at, 0x0010;" "1:" "cache  0x19, 0x0000($t0);"  // Data cache hit writeback
-                     "cache  0x10, 0x0000($t0);"        // Instruction cache hit invalidate
-                     "addiu  $at, $at, -4;" "bnez   $at, 1b;" "addiu  $t0, $t0, 4;"
-                     // Write cache to physical memory and invalidate (code engine + list)
-                     "lw     $t0, 0x0188($t6);" "subu   $at, $t8, $t0;" "1:" "cache  0x19, 0x0000($t0);"        // Data cache hit writeback
-                     "cache  0x10, 0x0000($t0);"        // Instruction cache hit invalidate
-                     "addiu  $at, $at, -4;" "bnez   $at, 1b;" "addiu  $t0, $t0, 4;"
-                     // Protect GEH via WatchLo/WatchHi
-                     "li     $t0, 0x0181;"      // Watch 0x80000180 for writes
-                     "mtc0   $t0, $18;" // Cp0 WatchLo
-                     "nop;" "mtc0   $zero, $19;"        // Cp0 WatchHi
-                     // Start game!
-                     "jr     $t1;" "nop;" "code_engine_start:" "mfc0   $k0, $13;"       // Cp0 Cause
-                     "andi   $k1, $k0, 0x1000;" // Pre-NMI
-                     "bnezl  $k1, 1f;" "mtc0   $zero, $18;"     // Cp0 WatchLo
-                     "1:" "andi   $k0, $k0, 0x7C;" "li     $k1, 0x5C;"  // Watchpoint
-                     "bne    $k0, $k1, 1f;"
-                     // Watch exception; manipulate register contents
-                     "mfc0   $k1, $14;" // Cp0 EPC
-                     "lw     $k1, 0x0000($k1);" // Load cause instruction
-                     "lui    $k0, 0x03E0;" "and    $k1, $k1, $k0;"      // Mask (base) register
-                     "srl    $k1, $k1, 5;"      // Shift it to the "rt" position
-                     "lui    $k0, 0x3740;"      // Upper half "ori $zero, $k0, 0x0120"
-                     "or     $k1, $k1, $k0;" "ori    $k1, $k1, 0x0120;" // Lower half "ori $zero, $k0, 0x0120"
-                     "lui    $k0, 0x8000;" "lw     $k0, 0x0188($k0);"   // Load permanent code engine location
-                     "sw     $k1, 0x0060($k0);" // Self-modifying code FTW!
-                     "cache  0x19, 0x0060($k0);"        // Data cache hit writeback
-                     "cache  0x10, 0x0060($k0);"        // Instruction cache hit invalidate
-                     "lui    $k0, 0x8000;" "nop;"       // Short delay for cache sync
-                     "nop;" "nop;" "nop;"       // Placeholder for self-modifying code
-                     "eret;"    // Back to game
-                     "1:"
-                     // Run code engine
-                     "lui    $k0, 0x8000;"
-                     "lw     $k0, 0x0188($k0);"
-                     "addiu  $k0, $k0, -0x28;"
-                     "sd     $v1, 0x0000($k0);" "sd     $v0, 0x0008($k0);" "sd     $t9, 0x0010($k0);" "sd     $t8, 0x0018($k0);" "sd     $t7, 0x0020($k0);"
-                     // Handle cheats
-                     "lui    $t9, 0x8000;" "lw     $t9, 0x018C($t9);"   // Get code list location
-                     "1:" "lw     $v0, 0x0000($t9);"    // Load address
-                     "bnez   $v0, 2f;" "lw     $v1, 0x0004($t9);"       // Load value
-                     "beqz   $v1, 4f;" "nop;"
-                     // Address == 0 (TODO)
-                     "b      1b;" "2:"
-                     // Address != 0
-                     "addiu  $t9, $t9, 0x0008;" "srl    $t7, $v0, 24;" "sltiu  $k1, $t7, 0xD0;" // Code type < 0xD0 ?
-                     "sltiu  $t8, $t7, 0xD4;"   // Code type < 0xD4 ?
-                     "xor    $k1, $k1, $t8;"    // $k1 = (0xD0 >= code_type < 0xD4)
-                     "li     $t8, 0x50;" "bne    $t7, $t8, 3f;" // Code type != 0x50 ? -> 3
-                     // GS Patch/Repeater
-                     "srl    $t8, $v0, 8;" "andi   $t8, $t8, 0x00FF;"   // Get address count
-                     "andi   $t7, $v0, 0x00FF;" // Get address increment
-                     "lw     $v0, 0x0000($t9);" // Load address
-                     "lw     $k1, 0x0004($t9);" // Load value
-                     "addiu  $t9, $t9, 0x0008;" "2:" "sh     $k1, 0x0000($v0);" // Repeater/Patch write
-                     "addiu  $t8, $t8, -1;" "addu   $v0, $v0, $t7;" "bnez   $t8, 2b;" "addu   $k1, $k1, $v1;" "b      1b;" "3:"
-                     // GS RAM write or Conditional
-                     "lui    $t7, 0x0300;" "and    $t7, $v0, $t7;"      // Test for 8-bit or 16-bit code type
-                     "li     $t8, 0xA07FFFFF;" "and    $v0, $v0, $t8;" "lui    $t8, 0x8000;" "beqz   $k1, 2f;" "or     $v0, $v0, $t8;"  // Mask address
-                     // GS Conditional
-                     "sll    $k1, $t7, 7;" "beqzl  $k1, 3f;" "lbu    $t8, 0x0000($v0);" // 8-bit conditional
-                     "lhu    $t8, 0x0000($v0);" // 16-bit conditional
-                     "3:" "srl    $t7, $t7, 22;" "andi   $t7, $t7, 8;"  // Test for equal-to or not-equal-to
-                     "beql   $v1, $t8, 1b;" "add    $t9, $t9, $t7;"     // Add if equal
-                     "xori   $t7, $t7, 8;" "b      1b;" "add    $t9, $t9, $t7;" // Add if not-equal
-                     "2:"
-                     // GS RAM write
-                     "sll    $k1, $t7, 7;" "beqzl  $k1, 3f;" "sb     $v1, 0x0000($v0);" // Constant 8-bit write
-                     "sh     $v1, 0x0000($v0);" // Constant 16-bit write
-                     "3:" "b      1b;" "4:"
-                     // Restore registers from our temporary stack, and back to the game!
-                     "ld     $t7, 0x0020($k0);" "ld     $t8, 0x0018($k0);" "ld     $t9, 0x0010($k0);" "ld     $v0, 0x0008($k0);" "j      0x80000120;" "ld     $v1, 0x0000($k0);" "code_engine_end:":    // outputs
-                     :          // inputs
-                     :"memory"  // clobber
-        );
-
     return;
+}
+
+void simulate_boot(uint32_t cic_chip, uint8_t gBootCic)
+{
+    simulate_boot_cheats(cic_chip, gBootCic, NULL, NULL);
 }

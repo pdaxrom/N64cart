@@ -40,6 +40,7 @@ endif
 
 SRC = $(sort $(wildcard src/*.c src/core/*.c src/ui/*.c src/screens/*.c src/ext/*.c src/usb/*.c)) \
       ../fw/romfs/romfs.c ../fw/romfs/newlib-romfs.c
+ASMSRC = $(sort $(wildcard src/ext/*.S))
 
 OBJS = $(SRC:%.c=$(BUILD_DIR)/%.o)
 ASMOBJS = $(ASMSRC:%.S=$(BUILD_DIR)/%.o)

@@ -26,4 +26,7 @@ void set_force_tv(short int i);
 
 void reset_rcp(void);
 
+void simulate_boot_cheats(uint32_t cic_chip, uint8_t gBootCic,
+                          const uint32_t *boot_codes, const uint32_t *ingame_codes);
+
 void simulate_boot(uint32_t cic_chip, uint8_t gBootCic);

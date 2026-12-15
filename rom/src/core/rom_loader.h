@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/cheats.h"
+
 typedef enum {
     ROM_FORMAT_Z64 = 0,
     ROM_FORMAT_V64,
@@ -32,4 +34,6 @@ bool rom_loader_consume_skip_autoboot(void);
 bool rom_loader_can_launch(const char *path);
 bool rom_loader_inspect(const char *path, rom_info_t *info);
 const char *rom_loader_launch(const char *path, rom_loader_status_cb_t on_status, void *user_data);
+const char *rom_loader_launch_with_cheats(const char *path, const cheat_list_t *cheats,
+                                          rom_loader_status_cb_t on_status, void *user_data);
 bool rom_loader_reboot_manager(void);

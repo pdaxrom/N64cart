@@ -16,6 +16,7 @@
 #include "md5.h"
 #include "n64cart.h"
 #include "syslog.h"
+#include "core/cheats.h"
 #include "core/config.h"
 #include "core/rom_db.h"
 #include "core/romfs_mgr.h"
@@ -27,6 +28,9 @@
 
 static uint8_t __attribute__((aligned(16))) save_data[131072];
 static uint16_t rom_lookup[ROMFS_FLASH_SECTOR * 4];
+static cheat_list_t auto_cheats;
+static uint32_t gs_boot_codes[65 * 2];
+static uint32_t gs_ingame_codes[(CHEATS_MAX_LINES + 1) * 2];
 
 static void calc_md5(uint8_t *buf, size_t size, uint8_t md5_out[16])
 {
@@ -143,7 +147,7 @@ bool rom_loader_inspect(const char *path, rom_info_t *info)
     return true;
 }
 
-static int detect_rom_cic_id(uint16_t first_sector, int fallback_cic_id)
+static int detect_rom_cic_id(uint16_t first_sector, int fallback_cic_id, bool *out_official_cic)
 {
     uint32_t rom_start = (uint32_t)first_sector << 12;
 
@@ -154,6 +158,9 @@ static int detect_rom_cic_id(uint16_t first_sector, int fallback_cic_id)
     romfs_mgr_flash_unlock();
 
     cic_type_t type = cic_detect(save_data);
+    if (out_official_cic) {
+        *out_official_cic = true;
+    }
     switch (type) {
     case CIC_6101:
         return 1;
@@ -167,6 +174,9 @@ static int detect_rom_cic_id(uint16_t first_sector, int fallback_cic_id)
     case CIC_x106:
         return 6;
     default:
+        if (out_official_cic) {
+            *out_official_cic = false;
+        }
         return fallback_cic_id;
     }
 }
@@ -338,8 +348,8 @@ void rom_loader_flush_warm_save(rom_loader_status_cb_t on_status, void *user_dat
 }
 
 static const char *run_rom_internal(const char *path, const char *addon_path, int addon_offset,
-                                    int addon_save_type, rom_loader_status_cb_t on_status,
-                                    void *user_data)
+                                    int addon_save_type, const cheat_list_t *explicit_cheats,
+                                    rom_loader_status_cb_t on_status, void *user_data)
 {
     romfs_file file;
     char api_path[ROMFS_MGR_PATH_MAX];
@@ -458,10 +468,44 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
         rom_detected = 1;
     }
 
-    int detected_cic = detect_rom_cic_id(rom_lookup[0], cic_id);
+    bool official_cic = false;
+    int detected_cic = detect_rom_cic_id(rom_lookup[0], cic_id, &official_cic);
     if (detected_cic != cic_id) {
         syslog(LOG_INFO, "IPL3 CIC override: table=%d -> detected=%d", cic_id, detected_cic);
         cic_id = detected_cic;
+    }
+
+    bool use_cheats = false;
+    int boot_code_cnt = 0;
+    int ingame_code_cnt = 0;
+    if (!addon_path) {
+        const cheat_list_t *active_cheats = explicit_cheats;
+        if (!active_cheats) {
+            if (cheats_load_for_rom(api_path, rom_info.game_id, &auto_cheats) &&
+                    cheats_count_enabled(&auto_cheats) > 0) {
+                active_cheats = &auto_cheats;
+            }
+        }
+        if (active_cheats) {
+            int total_codes = cheats_build_boot_lists(active_cheats,
+                                                      gs_boot_codes, 64,
+                                                      gs_ingame_codes, CHEATS_MAX_LINES,
+                                                      &boot_code_cnt, &ingame_code_cnt);
+            if (total_codes > 0) {
+                if (!official_cic) {
+                    if (explicit_cheats) {
+                        syslog(LOG_ERR, "cheats: non-Nintendo IPL3 cannot be patched");
+                        return "Cheats require official Nintendo IPL3!";
+                    }
+                    syslog(LOG_WARNING, "cheats: skipping %d code(s) for non-Nintendo IPL3",
+                           total_codes);
+                } else {
+                    use_cheats = true;
+                    syslog(LOG_INFO, "cheats: %d boot, %d in-game code line(s)",
+                           boot_code_cnt, ingame_code_cnt);
+                }
+            }
+        }
     }
 
     syslog(LOG_INFO, "rom detected %d, cic_id %d, save_type %d", rom_detected, cic_id, save_type);
@@ -641,7 +685,11 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
     usb_mgr_finish();
     disable_interrupts();
 
-    simulate_boot((uint32_t)cic_id, 2);
+    if (use_cheats) {
+        simulate_boot_cheats((uint32_t)cic_id, 2, gs_boot_codes, gs_ingame_codes);
+    } else {
+        simulate_boot((uint32_t)cic_id, 2);
+    }
     return NULL;
 }
 
@@ -654,6 +702,22 @@ bool rom_loader_can_launch(const char *path)
     return kind == FILE_KIND_N64_ROM || kind == FILE_KIND_EMU_ROM;
 }
 
+const char *rom_loader_launch_with_cheats(const char *path, const cheat_list_t *cheats,
+                                          rom_loader_status_cb_t on_status, void *user_data)
+{
+    if (!path || path[0] == '\0') {
+        return "Invalid ROM path!";
+    }
+
+    const char *name = romfs_mgr_basename(path);
+    if (romfs_mgr_has_ext(name, "Z64") || romfs_mgr_has_ext(name, "V64") ||
+            romfs_mgr_has_ext(name, "N64")) {
+        return run_rom_internal(path, NULL, 0, 0, cheats, on_status, user_data);
+    }
+
+    return "Cheats are only supported for N64 ROMs!";
+}
+
 const char *rom_loader_launch(const char *path, rom_loader_status_cb_t on_status, void *user_data)
 {
     if (!path || path[0] == '\0') {
@@ -664,23 +728,23 @@ const char *rom_loader_launch(const char *path, rom_loader_status_cb_t on_status
 
     if (romfs_mgr_has_ext(name, "Z64") || romfs_mgr_has_ext(name, "V64") ||
             romfs_mgr_has_ext(name, "N64")) {
-        return run_rom_internal(path, NULL, 0, 0, on_status, user_data);
+        return run_rom_internal(path, NULL, 0, 0, NULL, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "NES")) {
         return run_rom_internal("/emuls/neon64bu.rom", path, 0x200000,
-                                ROM_SAVE_SRAM_768K, on_status, user_data);
+                                ROM_SAVE_SRAM_768K, NULL, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "SFC") || romfs_mgr_has_ext(name, "SMC")) {
         return run_rom_internal("/emuls/sodium64.z64", path, 0x200000,
-                                ROM_SAVE_SRAM_256K, on_status, user_data);
+                                ROM_SAVE_SRAM_256K, NULL, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "GB")) {
         const char *emu = romfs_file_exists("/emuls/gb.v64") ? "/emuls/gb.v64" : "/emuls/gbc.v64";
-        return run_rom_internal(emu, path, 0x200000, ROM_SAVE_FLASH_1M, on_status, user_data);
+        return run_rom_internal(emu, path, 0x200000, ROM_SAVE_FLASH_1M, NULL, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "GBC")) {
         const char *emu = romfs_file_exists("/emuls/gbc.v64") ? "/emuls/gbc.v64" : "/emuls/gb.v64";
-        return run_rom_internal(emu, path, 0x200000, ROM_SAVE_FLASH_1M, on_status, user_data);
+        return run_rom_internal(emu, path, 0x200000, ROM_SAVE_FLASH_1M, NULL, on_status, user_data);
     }
     if (romfs_mgr_has_ext(name, "SMS") || romfs_mgr_has_ext(name, "GG") ||
             romfs_mgr_has_ext(name, "SG")) {
@@ -688,7 +752,7 @@ const char *rom_loader_launch(const char *path, rom_loader_status_cb_t on_status
         const char *emu = romfs_file_exists("/emuls/smsPlus64.z64")
                           ? "/emuls/smsPlus64.z64"
                           : "/emuls/TotalSMS.z64";
-        return run_rom_internal(emu, path, 0x200000, save_type, on_status, user_data);
+        return run_rom_internal(emu, path, 0x200000, save_type, NULL, on_status, user_data);
     }
 
     return "Unsupported ROM extension!";

@@ -34,10 +34,9 @@
   - Порт `smsPlus64` на N64cart (`pdaxrom/smsplus64`, ветка `n64cart_fixes`: ROMFS `sd:/`, детекция injected ROM, 32 КБ PI SRAM сохранения) и исправления `sodium64` для реального железа (`pdaxrom/sodium64`, ветка `n64cart_fixes`: синхронный `break` в `next_frame` вместо `mtc0` в delay slot, безопасный `rdp_send` без `DP_START` в delay slot, чистый `reset_interrupt` со сбросом грязного SRAM и корректный порядок инициализации VI + `PRENMI`).
   - Полный сброс RSP/RDP (`reset_rcp()`: `SP_SEMAPHORE`, `SP_PC`, закрытие повисшего `START_VALID`, сброс `DP_STATUS_BUSY`/`PIPE_BUSY` через `NOP` + `SYNC_FULL`) при старте менеджера и перед запуском ROM, а также чистое отключение VI (`vi_close()` + обнуление регистров VI) для исключения интерлейсных артефактов при переходе из 640×480i в 240p.
 
-## В планах — программные улучшения
-
-- [ ] **Поддержка чит-кодов (GameShark)**
-  - Базовый движок патчера уже присутствует в `simulate_boot()` (`rom/src/ext/shell_utils.c`), но без UI и загрузки списков кодов.
+- [x] **Поддержка чит-кодов (GameShark)** (`rom/src/ext/cheats_engine.S`, `rom/src/ext/shell_utils.c`, `rom/src/core/cheats.{h,c}`, `rom/src/core/rom_loader.c`, `rom/src/screens/screen_cheats.{h,c}`, `rom/src/screens/screen_rom_opts.c`, `rom/src/screens/screen_browser.c`)
+  - Релоцируемый MIPS-патчер IPL3 (CIC 6101/6102/6103/6105/6106) и runtime-движок кодов (4 МБ и 8 МБ, автоматический пропуск GEH-хука если активны только boot-коды): поддержка `80`/`81`/`A0`/`A1`, условных `D0`–`D3`, репитеров `50` и boot-кодов `F0`/`F1`/`EE`/`FF`, перехват `WatchLo` с обработкой delay slot и `addiu -0x60` (KSEG0/KSEG1) + сброс `WatchLo` по Pre-NMI.
+  - Загрузка `.cht` из `/cheats/<rom>.cht` (с фоллбэком на `<GameID>.cht` и `<GameID3>.cht`), автоприменение помеченных `[*Name]` при обычном запуске по `A`, экран управления **Cheats...** (из контекстного меню ROM и `ROM Options...`) с переключением, добавлением с экранной/Randnet-клавиатуры, просмотром кодов, удалением, сохранением и редактированием `.cht` во встроенном редакторе.
 
 ## В планах — прошивка и devcart-функции
 

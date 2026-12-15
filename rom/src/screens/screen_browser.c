@@ -20,6 +20,7 @@
 #include "core/rom_loader.h"
 #include "core/rtc_util.h"
 #include "screens/screen_browser.h"
+#include "screens/screen_cheats.h"
 #include "screens/screen_cpak.h"
 #include "screens/screen_editor.h"
 #include "screens/screen_rom_opts.h"
@@ -611,6 +612,7 @@ static void do_delete_items(const file_entry_t *cur, ui_list_t *list, browser_se
 
 enum {
     ACT_OPEN = 1,
+    ACT_CHEATS,
     ACT_ROM_OPTS,
     ACT_VIEW_TEXT,
     ACT_EDIT_TEXT,
@@ -738,6 +740,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
             } else if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
                 labels[count] = "Run ROM";
                 actions[count++] = ACT_OPEN;
+                if (e->kind == FILE_KIND_N64_ROM) {
+                    labels[count] = "Cheats...";
+                    actions[count++] = ACT_CHEATS;
+                }
                 if (!locked) {
                     if (e->kind == FILE_KIND_N64_ROM) {
                         labels[count] = "ROM Options...";
@@ -826,6 +832,19 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
     case ACT_OPEN:
         launch_selected_file(e, list, bsel);
         break;
+
+    case ACT_CHEATS: {
+        static cheat_list_t launch_cheats;
+        if (screen_cheats_open(e->path, &launch_cheats)) {
+            ui_msgbox_status_show("Loading ROM", e->name);
+            const char *err = rom_loader_launch_with_cheats(e->path, &launch_cheats,
+                                                            loader_status_cb, NULL);
+            if (err) {
+                ui_msgbox_error("Launch Failed", err, e->name);
+            }
+        }
+        break;
+    }
 
     case ACT_ROM_OPTS:
         if (screen_rom_opts_open(e->path)) {
@@ -1071,6 +1090,8 @@ static void show_controls_help(void)
         "{c}Copy / Move:{w} Stage 1 or N items to clipboard, open target folder, then {y}Paste{w}.\n"
         "{c}Delete:{w} Supports batch delete and recursive deletion of non-empty folders.\n"
         "{c}Text Editor:{w} With keyboard attached, use {y}New Text File{w} or {y}Open in Editor{w}.\n"
+        "{c}Cheats:{w} Open {y}Cheats...{w} on any N64 ROM to toggle/add/edit GameShark codes.\n"
+        "{d}Cheat files live in /cheats/<rom>.cht (or /cheats/<GameID>.cht); [*Name] auto-runs.{w}\n"
         "{c}Tools:{w} Controller Pak manager (notes, backup, fsck, format).\n"
         "\n"
         "# Text Editor (Keyboard)\n"
@@ -1080,6 +1101,15 @@ static void show_controls_help(void)
         "{y}Ctrl+L,R / Up,Dn{w}   Line start,end / Page up,down\n"
         "{y}Bksp / Ctrl+D,K{w}    Delete left / right / cut line\n"
         "{y}Ctrl+S, F2 / Esc{w}   Save / Exit (prompts if unsaved)\n"
+        "\n"
+        "# GameShark Cheats\n"
+        "{y}A / C-R / Space{w}    Toggle cheat on/off (or Left Click)\n"
+        "{y}Start{w}              Launch ROM with toggled cheats\n"
+        "{y}C-Dn / Tab / F2{w}    Actions (Add, View, Delete, Save, Edit)\n"
+        "{y}C-Up / F1{w}          Cheats help & code format\n"
+        "{y}B / Z{w}              Return (prompts to save defaults)\n"
+        "{d}Lookup: /cheats/<rom>.cht, <GameID>.cht, <GameID3>.cht{w}\n"
+        "{d}Codes: 80/81/A0/A1, D0-D3, 50 repeater, F0/F1/EE/FF{w}\n"
         "\n"
         "# Settings Window (Z)\n"
         "{y}D-Pad L/R{w}  Adjust value directly\n"

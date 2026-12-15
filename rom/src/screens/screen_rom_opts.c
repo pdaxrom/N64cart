@@ -8,10 +8,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/cheats.h"
 #include "core/config.h"
 #include "core/rom_db.h"
 #include "core/rom_loader.h"
 #include "core/romfs_mgr.h"
+#include "screens/screen_cheats.h"
 #include "screens/screen_rom_opts.h"
 #include "ui/ui_core.h"
 #include "ui/ui_list.h"
@@ -24,6 +26,7 @@
 enum {
     ROPT_SAVE_TYPE = 0,
     ROPT_TV_MODE,
+    ROPT_CHEATS,
     ROPT_RESET,
     ROPT_LAUNCH,
     ROPT_COUNT,
@@ -49,7 +52,26 @@ typedef struct {
     bool inspected;
     int save_idx;
     config_tv_mode_t tv_mode;
+    int cheat_total;
+    int cheat_enabled;
 } rom_opts_state_t;
+
+static cheat_list_t g_rom_opts_cheats;
+
+static void refresh_cheat_summary(rom_opts_state_t *st)
+{
+    const char *game_id = (st->inspected && st->rom_info.format == ROM_FORMAT_Z64)
+                          ? st->rom_info.game_id : NULL;
+    cheats_load_for_rom(st->rom_path, game_id, &g_rom_opts_cheats);
+    st->cheat_total = g_rom_opts_cheats.entry_count;
+    st->cheat_enabled = cheats_count_enabled(&g_rom_opts_cheats);
+}
+
+static void rom_opts_status_cb(const char *message, void *user_data)
+{
+    (void)user_data;
+    ui_msgbox_status_show("Loading ROM", message);
+}
 
 static int save_code_to_choice_idx(int8_t code)
 {
@@ -93,6 +115,16 @@ static void rom_opts_row_cb(int index, char *left_buf, size_t left_size,
         snprintf(right_buf, right_size, "< %s >", config_tv_mode_label(st->tv_mode));
         if (st->tv_mode != CONFIG_TV_AUTO) {
             *fg_color = UI_COL_TEXT_ACCENT;
+        }
+        break;
+    case ROPT_CHEATS:
+        romfs_mgr_safe_copy(left_buf, left_size, "GameShark Cheats");
+        if (st->cheat_total > 0) {
+            snprintf(right_buf, right_size, "%d/%d On >", st->cheat_enabled, st->cheat_total);
+            *fg_color = st->cheat_enabled > 0 ? UI_COL_TEXT_ACCENT : UI_COL_TEXT;
+        } else {
+            romfs_mgr_safe_copy(right_buf, right_size, "None >");
+            *fg_color = UI_COL_TEXT_DIM;
         }
         break;
     case ROPT_RESET:
@@ -172,6 +204,9 @@ static void format_hint(int selected, const rom_opts_state_t *st, char *buf, siz
     case ROPT_TV_MODE:
         snprintf(buf, size, "Auto: console (%s); force osTvType", console_tv_name());
         break;
+    case ROPT_CHEATS:
+        snprintf(buf, size, "Toggle, add or edit GameShark codes (.cht)");
+        break;
     case ROPT_RESET:
         snprintf(buf, size, "Clear custom overrides for this ROM");
         break;
@@ -221,6 +256,7 @@ bool screen_rom_opts_open(const char *rom_path)
     st.inspected = rom_loader_inspect(rom_path, &st.rom_info);
     st.save_idx = save_code_to_choice_idx(cur.save_type);
     st.tv_mode = (config_tv_mode_t)cur.tv_mode;
+    refresh_cheat_summary(&st);
 
     int orig_save_idx = st.save_idx;
     config_tv_mode_t orig_tv = st.tv_mode;
@@ -238,9 +274,9 @@ bool screen_rom_opts_open(const char *rom_path)
 
     ui_window_t win = {
         .x = 16,
-        .y = 30,
+        .y = 24,
         .w = 288,
-        .h = 180,
+        .h = 192,
         .title = "ROM Options",
         .title_right = NULL,
         .footer = NULL,
@@ -335,6 +371,22 @@ bool screen_rom_opts_open(const char *rom_path)
                 st.tv_mode = (config_tv_mode_t)(((int)st.tv_mode + 1) % cnt);
                 ui_dirty_add(cx, cy + ROPT_TV_MODE * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
                 ui_dirty_add(cx, cy + ROPT_RESET * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
+            } else if (list.selected == ROPT_CHEATS) {
+                if (screen_cheats_open(st.rom_path, &g_rom_opts_cheats)) {
+                    if (commit_rom_opts(&st, orig_save_idx, orig_tv)) {
+                        orig_save_idx = st.save_idx;
+                        orig_tv = st.tv_mode;
+                        ui_msgbox_status_show("Loading ROM", romfs_mgr_basename(st.rom_path));
+                        const char *err = rom_loader_launch_with_cheats(
+                                              st.rom_path, &g_rom_opts_cheats,
+                                              rom_opts_status_cb, NULL);
+                        if (err) {
+                            ui_msgbox_error("Launch Failed", err, romfs_mgr_basename(st.rom_path));
+                        }
+                    }
+                }
+                refresh_cheat_summary(&st);
+                ui_dirty_all();
             } else if (list.selected == ROPT_RESET) {
                 st.save_idx = 0;
                 st.tv_mode = CONFIG_TV_AUTO;

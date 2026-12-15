@@ -513,8 +513,8 @@ file_kind_t romfs_mgr_classify(const char *name, bool is_dir)
     }
 
     if (romfs_mgr_has_ext(name, "TXT") || romfs_mgr_has_ext(name, "CFG") ||
-            romfs_mgr_has_ext(name, "INI") || romfs_mgr_has_ext(name, "MD") ||
-            romfs_mgr_has_ext(name, "LOG") || romfs_mgr_has_ext(name, "NFO") ||
+            romfs_mgr_has_ext(name, "CHT") || romfs_mgr_has_ext(name, "INI") ||
+            romfs_mgr_has_ext(name, "MD") || romfs_mgr_has_ext(name, "LOG") || romfs_mgr_has_ext(name, "NFO") ||
             romfs_mgr_has_ext(name, "JSON") || romfs_mgr_has_ext(name, "CSV") ||
             romfs_mgr_has_ext(name, "XML") || romfs_mgr_has_ext(name, "YML") ||
             romfs_mgr_has_ext(name, "YAML") || romfs_mgr_has_ext(name, "C") ||

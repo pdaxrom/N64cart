@@ -253,10 +253,10 @@ make -j
 
 - **File & folder manager** with long-filename marquee scrolling, file/directory info (recursive size & item count), multi-select marking, Cut/Copy/Paste clipboard (instant O(1) metadata moves for files and folders, streaming recursive copy with progress bar, free-space check, cancellation, and overwrite/skip conflict resolution), folder creation, renaming, and batch / recursive deletion
 - **Input support** for standard N64 controllers, **Randnet Keyboard (RND-001)** on any port (adaptive on-screen keyboard that hides automatically on keyboard typing, full cursor-based line editing, and file manager shortcuts), and **N64 Mouse (NUS-017 / `usb2n64-adapter`)** on any port (flicker-free software cursor, clickable window footer buttons, `< >` / `^ v` arrow clicks, scrollbar & RGB slider dragging, wheel scrolling, and a live **Mouse Settings** submenu)
-- **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback), per-ROM overrides (`Start` -> `ROM Options...`) for **Save Type** and **TV Mode** (`Auto` / `NTSC` / `PAL` / `M-PAL`), and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
+- **ROM launcher** for N64 ROMs and supported emulator ROMs, with a full commercial N64 save-type database (402 titles with region/revision rules, IPL3 CIC auto-detection, and configurable default save fallback), per-ROM overrides (`Start` -> `ROM Options...`) for **Save Type** and **TV Mode** (`Auto` / `NTSC` / `PAL` / `M-PAL`), **GameShark cheat codes** (`Start` -> `Cheats...` or from `ROM Options...`), and pre-launch ROM byte-order validation (rejects byte-swapped `.v64` and little-endian `.n64` images with a clear error)
 - **Controller Pak manager (`.mpk`)** accessible from the context menu (`Start` -> `Controller Pak...`) or by opening any `.mpk` file: live Controller Pak detection on Ports 1–4, note listing, backup to `/saves/*.mpk`, verified restore from `.mpk`, filesystem check/repair (`fsck`), and format
 - **Image viewer** (JPEG, PNG, BMP, TGA, GIF) with direct **Set as Background** support
-- **Plain text viewer & editor** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`) and *View as Text* for any file (up to 16 KB); when a Randnet keyboard is connected, the context menu also provides **New Text File** and **Open in Editor** (up to 64 KB, full line/cursor editing, mouse positioning/scrolling, unsaved prompt, and automatic reload when editing `/n64cart.cfg`)
+- **Plain text viewer & editor** for common text/config/code extensions (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`, `.cht`) and *View as Text* for any file (up to 16 KB); when a Randnet keyboard is connected, the context menu also provides **New Text File** and **Open in Editor** (up to 64 KB, full line/cursor editing, mouse positioning/scrolling, unsaved prompt, and automatic reload when editing `/n64cart.cfg`)
 - **Autoboot** with configurable delay (`500–5000 ms`) and power-on cancel countdown (console Reset always returns to the manager after saving game data)
 - **Settings window** for Default Save Type, Display Resolution (`Auto`, `640x480`, `320x240`; `640x480` requires Expansion Pak), Window Opacity (`0–100%`), Background wallpaper, Screensaver timeout (`Off`, `1`–`30 min`) & mode (`Signal Off` / `Black Screen`), Autoboot ROM & delay, RTC Date & Time, LED/RGB brightness, **Mouse Settings** (active when an N64 mouse is connected: pointer speed and scroll wheel sensitivity), **Protect Files** (child-safe read-only mode), **Settings PIN** (optional 4-digit PIN to lock Settings), and System Information (manager version, cartridge firmware version/git hash, board/region, flash info, free space, RTC)
 - **Built-in Controls & Help** overlay (`C-Up`) and live USB reload when files change from the host
@@ -289,6 +289,11 @@ Text Editor|`Ctrl+Z` / `Ctrl+Y`|Undo / Redo (up to 64 edit steps)
 Text Editor|`Ctrl+Left/Right`, `Ctrl+Up/Down`|Line start/end, page up/down (hold `Shift` to extend selection)
 Text Editor|`Enter`, `Tab`, `Backspace`, `Ctrl+D`, `Ctrl+K`|Newline, spaces, delete left/right, cut line
 Text Editor|`Ctrl+S` / `F2`, `Esc` / `Ctrl+Q`, `F1`|Save file, exit (prompts if modified), help
+Cheats|`A` / `C-Right` / `Space` / `Left Click`|Toggle cheat on/off
+Cheats|`Start`|Launch ROM with currently toggled cheats
+Cheats|`C-Down` / `Tab` / `F2` / `Right Click`|Cheat actions (Add, View, Delete, All On/Off, Save, Edit `.cht`)
+Cheats|`C-Up` / `F1`|Show Cheats Help & supported code types
+Cheats|`B` / `Z`|Return (prompts to save modified defaults)
 Autoboot|`B`|Cancel autoboot and open manager
 Autoboot|`A`|Launch autoboot ROM immediately
 Randnet Keyboard|`Arrows` / `Ctrl+Up,Down`|Navigate / Page up, down (any port)
@@ -340,6 +345,36 @@ Key|Values|Description
 `protect_files`|`0`, `1`|When `1`, disables creating, renaming, and deleting files/folders and menu config changes (default: `0`)
 `settings_pin`|4 digits or empty|Optional 4-digit PIN required to open Settings; when set, `/n64cart.cfg` is hidden in the on-console browser, while remaining accessible from a PC over USB to view or clear the PIN if forgotten (default: empty)
 `rom_opt`|`<path>\|<save>\|<tv>`|Optional per-ROM override lines (repeatable, up to 32 entries) setting Save Type (`auto`, `none`, `sram256k`, `sram768k`, `sram1m`, `fram1m`, `eep4k`, `eep16k`) and TV Mode (`auto`, `ntsc`, `pal`, `mpal`) for a specific ROM path
+
+### Cheats (GameShark)
+
+`n64cart-manager` includes a built-in GameShark boot patcher and runtime MIPS code engine for commercial N64 ROMs (CIC-6101, 6102, 6103, 6105, and 6106 IPL3, supporting both 4 MB and 8 MB Expansion Pak consoles).
+
+Cheat files are plain-text `.cht` files stored under `/cheats/` on the cartridge flash. When opening **Cheats...** (from a ROM's context menu or **ROM Options...**) or launching an N64 ROM directly with `A`, the manager searches in order:
+
+1. `/cheats/<rom-filename-without-ext>.cht`
+2. `/cheats/<GameID>.cht` (e.g. `/cheats/NSME.cht` for Super Mario 64 USA)
+3. `/cheats/<GameID3>.cht` (region-independent 3-character ID, e.g. `/cheats/NSM.cht`)
+
+Prefix a cheat section name with `*` (or `+`) to enable it by default whenever the ROM is launched normally with `A`. Both bracketed (`[Cheat Name]`) and EverDrive64-style plain headings are supported:
+
+```ini
+[*Infinite Lives]
+8033B21D 0063
+
+[Moon Jump (Hold L)]
+D033AFA1 0020
+8133B17C 4200
+```
+
+Supported GameShark code types:
+
+- **In-game writes:** `80` / `A0` (8-bit cached/uncached), `81` / `A1` (16-bit cached/uncached)
+- **Conditionals:** `D0` / `D1` (8/16-bit equal), `D2` / `D3` (8/16-bit not-equal)
+- **Repeaters / Patch codes:** `5000CCII VVVV` followed by an `80`/`81`/`A0`/`A1` write
+- **Boot-time codes:** `F0` / `F1` (one-shot 8/16-bit write before game start with cache sync), `EE` (disable Expansion Pak / force 4 MB `osMemSize`), `FF` (override permanent runtime code engine address)
+
+From the on-console **Cheats** screen you can toggle cheats, launch immediately (`Start`), save default-enabled states back to `/cheats/`, add new cheats using the on-screen or Randnet keyboard, view full hex code lines, delete entries, or edit the `.cht` file directly in the built-in text editor (when a Randnet keyboard is connected). If only boot-time (`F0`/`F1`/`EE`) cheats are active, the runtime exception hook is skipped completely for zero in-game overhead.
 
 ### Emulators
 
