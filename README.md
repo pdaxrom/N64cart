@@ -99,7 +99,7 @@ HW_CAPS|0x1fd01034|R-
 Function|Bit mask|Mode|Note
 --------|--------|----|---
 UART_RX_AVAIL|0x0001|R-|RX FIFO not empty
-UART_TX_FREE|0x0002|R-|TX FIFO not full
+UART_TX_FREE|0x0002|R-|TX buffer not full (4 KB SRAM ring buffer + 32-byte PL011 FIFO)
 UART_QUIET|0x0100|RW|Suppress RP2040 firmware `stdio` prints on UART (for GDB RSP / raw protocols)
 UART_IRQ_ENABLE|0x0200|RW|Route UART RX FIFO arrival (PL011 `RXIM`\|`RTIM`) to `N64_INT` (`CART_INT`)
 UART_IRQ_PEND|0x8000|R-|UART RX interrupt pending on `N64_INT` (cleared by writing `UART_CTRL`)
@@ -161,6 +161,7 @@ CAP_SRAM_256K|`0x00004000`|`SYS_CTRL` `SRAM_256K` (`0x400`) mirroring supported
 CAP_CIC_AUTO|`0x00008000`|Automatic NTSC/PAL CIC region switching enabled
 CAP_UART_QUIET|`0x00010000`|`UART_CTRL` quiet mode (`0x0100`) supported
 CAP_UART_IRQ|`0x00020000`|`UART_CTRL` RX -> `N64_INT` hardware interrupt (`0x0200` / `0x8000`) supported
+CAP_UART_TX_BUF|`0x00040000`|4 KB RP2040 SRAM TX ring buffer with `TXIM` IRQ drain supported
 
 ## PCB
 

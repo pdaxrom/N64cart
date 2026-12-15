@@ -70,6 +70,7 @@ static uint32_t sram_bank_masks[4] = {
 #define N64CART_CAP_CIC_AUTO       0x00008000
 #define N64CART_CAP_UART_QUIET     0x00010000
 #define N64CART_CAP_UART_IRQ       0x00020000
+#define N64CART_CAP_UART_TX_BUF    0x00040000
 
 static uint32_t get_hw_caps(void)
 {
@@ -84,7 +85,7 @@ static uint32_t get_hw_caps(void)
 #endif
 #endif
 #ifdef PICO_DEFAULT_UART
-    caps |= N64CART_CAP_UART | N64CART_CAP_UART_QUIET;
+    caps |= N64CART_CAP_UART | N64CART_CAP_UART_QUIET | N64CART_CAP_UART_TX_BUF;
 #ifndef N64CART_RP2040_PICO
     caps |= N64CART_CAP_UART_IRQ;
 #endif
@@ -139,27 +140,41 @@ void n64_int_update_locked(void)
 #endif
 }
 
-#if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
+#ifdef PICO_DEFAULT_UART
 void isr_uart0(void)
 {
-    uint32_t save = n64_int_lock();
-    uart_get_hw(UART_ID)->imsc = 0;
-    uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
-    if (uart64_ctrl_reg & UART_CTRL_IRQ_EN) {
-        uart64_ctrl_reg |= UART_CTRL_IRQ_PEND;
-        n64_int_update_locked();
+    uart_hw_t *uart = uart_get_hw(UART_ID);
+    uint32_t mis = uart->mis;
+
+#ifndef N64CART_RP2040_PICO
+    if (mis & (UART_UARTMIS_RXMIS_BITS | UART_UARTMIS_RTMIS_BITS)) {
+        uint32_t save = n64_int_lock();
+        hw_clear_bits(&uart->imsc, UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS);
+        uart->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+        if (uart64_ctrl_reg & UART_CTRL_IRQ_EN) {
+            uart64_ctrl_reg |= UART_CTRL_IRQ_PEND;
+            n64_int_update_locked();
+        }
+        n64_int_unlock(save);
     }
-    n64_int_unlock(save);
+#endif
+
+    if (mis & UART_UARTMIS_TXMIS_BITS) {
+        cart_uart_tx_irq_drain();
+    }
 }
 #endif
 
 void n64_uart_irq_init(void)
 {
-#if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
-    /* Set RX FIFO watermark to 1/8 full (4 bytes); RTIM catches 1-3 byte bursts after 32 bit times */
-    hw_clear_bits(&uart_get_hw(UART_ID)->ifls, UART_UARTIFLS_RXIFLSEL_BITS);
-    uart_get_hw(UART_ID)->imsc = 0;
-    uart_get_hw(UART_ID)->icr = 0x7ff;
+#ifdef PICO_DEFAULT_UART
+    uart_hw_t *uart = uart_get_hw(UART_ID);
+    /* RX watermark 1/8 full (4B, RTIM catches 1-3B bursts); TX watermark 1/2 full (16B) */
+    hw_write_masked(&uart->ifls,
+                    (2 << UART_UARTIFLS_TXIFLSEL_LSB),
+                    UART_UARTIFLS_RXIFLSEL_BITS | UART_UARTIFLS_TXIFLSEL_BITS);
+    uart->imsc = 0;
+    uart->icr = 0x7ff;
     cart_irq_enable(UART0_IRQ);
 #endif
 }
@@ -168,7 +183,7 @@ void n64_uart_ctrl_reset(void)
 {
     uint32_t save = n64_int_lock();
 #if defined(PICO_DEFAULT_UART) && !defined(N64CART_RP2040_PICO)
-    uart_get_hw(UART_ID)->imsc = 0;
+    hw_clear_bits(&uart_get_hw(UART_ID)->imsc, UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS);
     uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
 #endif
     uart64_ctrl_reg = 0;
@@ -183,19 +198,20 @@ static void n64_uart_ctrl_write(uint16_t ctrl_reg)
     uint32_t save = n64_int_lock();
     uint16_t next = ctrl_reg & UART_CTRL_QUIET;
 #ifndef N64CART_RP2040_PICO
+    uart_hw_t *uart = uart_get_hw(UART_ID);
     if (ctrl_reg & UART_CTRL_IRQ_EN) {
         next |= UART_CTRL_IRQ_EN;
         uart64_ctrl_reg = next;
         /* Clear stale flags and arm PL011 RX/RT IRQ before checking RXFE (zero race window) */
-        uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
-        uart_get_hw(UART_ID)->imsc = UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS;
-        if (!(uart_get_hw(UART_ID)->fr & UART_UARTFR_RXFE_BITS)) {
-            uart_get_hw(UART_ID)->imsc = 0;
+        uart->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+        hw_set_bits(&uart->imsc, UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS);
+        if (!(uart->fr & UART_UARTFR_RXFE_BITS)) {
+            hw_clear_bits(&uart->imsc, UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS);
             uart64_ctrl_reg |= UART_CTRL_IRQ_PEND;
         }
     } else {
-        uart_get_hw(UART_ID)->imsc = 0;
-        uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
+        hw_clear_bits(&uart->imsc, UART_UARTIMSC_RXIM_BITS | UART_UARTIMSC_RTIM_BITS);
+        uart->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
         uart64_ctrl_reg = next;
     }
     n64_int_update_locked();
@@ -325,7 +341,7 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
             addr = pio->rxf[0];
 
             if (addr == 0) {
-                pio->txf[0] = ((uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) ? 0x0000 : UART_CTRL_TX_FREE) |
+                pio->txf[0] = (cart_uart_tx_free() ? UART_CTRL_TX_FREE : 0x0000) |
                               ((uart_get_hw(UART_ID)->fr & UART_UARTFR_RXFE_BITS) ? 0x0000 : UART_CTRL_RX_AVAIL) |
                               0x00f0 |
                               (uart64_ctrl_reg & (UART_CTRL_QUIET | UART_CTRL_IRQ_EN | UART_CTRL_IRQ_PEND));
@@ -357,7 +373,7 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
             if (addr == 0) {
                 pio->txf[0] = uart_get_hw(UART_ID)->dr;
             } else if (addr & 1) {
-                uart_get_hw(UART_ID)->dr = (addr >> 16) & 0xff;
+                cart_uart_tx_push_nb((addr >> 16) & 0xff);
             } else {
                 break;
             }

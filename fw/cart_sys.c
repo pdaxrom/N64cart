@@ -12,15 +12,83 @@
 
 #ifdef PICO_DEFAULT_UART
 
-static inline void cart_uart_write_raw(uint8_t ch)
+#define CART_UART_TX_BUF_MASK   (CART_UART_TX_BUF_SIZE - 1)
+
+static uint8_t uart_tx_buf[CART_UART_TX_BUF_SIZE];
+static volatile uint16_t uart_tx_head = 0;
+static volatile uint16_t uart_tx_tail = 0;
+
+static void uart_tx_pump_locked(void)
 {
-    while (uart_get_hw(UART_ID)->fr & UART_UARTFR_TXFF_BITS) {
+    uart_hw_t *uart = uart_get_hw(UART_ID);
+    while (uart_tx_tail != uart_tx_head && !(uart->fr & UART_UARTFR_TXFF_BITS)) {
+        uart->dr = uart_tx_buf[uart_tx_tail];
+        uart_tx_tail = (uart_tx_tail + 1) & CART_UART_TX_BUF_MASK;
     }
-    uart_get_hw(UART_ID)->dr = ch;
+    if (uart_tx_tail == uart_tx_head) {
+        hw_clear_bits(&uart->imsc, UART_UARTIMSC_TXIM_BITS);
+    } else {
+        hw_set_bits(&uart->imsc, UART_UARTIMSC_TXIM_BITS);
+    }
+}
+
+bool cart_uart_tx_free(void)
+{
+    uint16_t next = (uart_tx_head + 1) & CART_UART_TX_BUF_MASK;
+    return next != uart_tx_tail;
+}
+
+void cart_uart_tx_push_nb(uint8_t ch)
+{
+    uint32_t save = cart_spin_lock(CART_SPINLOCK_UART_TX);
+    uart_hw_t *uart = uart_get_hw(UART_ID);
+    if (uart_tx_tail == uart_tx_head && !(uart->fr & UART_UARTFR_TXFF_BITS)) {
+        uart->dr = ch;
+    } else {
+        uint16_t next = (uart_tx_head + 1) & CART_UART_TX_BUF_MASK;
+        if (next != uart_tx_tail) {
+            uart_tx_buf[uart_tx_head] = ch;
+            uart_tx_head = next;
+            uart_tx_pump_locked();
+        }
+    }
+    cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
+}
+
+void cart_uart_tx_irq_drain(void)
+{
+    uint32_t save = cart_spin_lock(CART_SPINLOCK_UART_TX);
+    uart_tx_pump_locked();
+    cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
+}
+
+static void cart_uart_write_raw(uint8_t ch)
+{
+    for (;;) {
+        uint32_t save = cart_spin_lock(CART_SPINLOCK_UART_TX);
+        uart_hw_t *uart = uart_get_hw(UART_ID);
+        if (uart_tx_tail == uart_tx_head && !(uart->fr & UART_UARTFR_TXFF_BITS)) {
+            uart->dr = ch;
+            cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
+            return;
+        }
+        uart_tx_pump_locked();
+        uint16_t next = (uart_tx_head + 1) & CART_UART_TX_BUF_MASK;
+        if (next != uart_tx_tail) {
+            uart_tx_buf[uart_tx_head] = ch;
+            uart_tx_head = next;
+            uart_tx_pump_locked();
+            cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
+            return;
+        }
+        cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
+    }
 }
 
 void cart_uart_init(uint32_t baudrate)
 {
+    uart_tx_head = 0;
+    uart_tx_tail = 0;
 #ifdef PICO_DEFAULT_UART_TX_PIN
     gpio_set_function(PICO_DEFAULT_UART_TX_PIN, GPIO_FUNC_UART);
 #endif
@@ -195,6 +263,20 @@ void __attribute__((noreturn)) cart_panic(const char *fmt, ...)
 void cart_uart_init(uint32_t baudrate)
 {
     (void)baudrate;
+}
+
+bool cart_uart_tx_free(void)
+{
+    return false;
+}
+
+void cart_uart_tx_push_nb(uint8_t ch)
+{
+    (void)ch;
+}
+
+void cart_uart_tx_irq_drain(void)
+{
 }
 
 void cart_putc(char c)

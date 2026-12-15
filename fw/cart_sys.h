@@ -26,12 +26,16 @@
  *   UART0      : debug console + N64cart UART (0x1FD01000 / 0x1FD01004), 115200 8N1
  *   Spinlock 24: N64_INT / usb64_ctrl_reg / uart64_ctrl_reg arbitration
  *   Spinlock 25: n64_rtc state
+ *   Spinlock 26: UART0 TX ring buffer + TXIM arbitration
  *   Timer      : raw 64-bit microsecond hardware counter (no alarm pool / timer IRQ)
  */
 
 #define CART_DMA_RGB_LED        0
 #define CART_SPINLOCK_N64_INT   24
 #define CART_SPINLOCK_N64_RTC   25
+#define CART_SPINLOCK_UART_TX   26
+
+#define CART_UART_TX_BUF_SIZE   4096
 
 static inline uint32_t cart_spin_lock(uint32_t lock_num)
 {
@@ -87,6 +91,9 @@ static inline uint64_t cart_time_us_64(void)
 }
 
 void cart_uart_init(uint32_t baudrate);
+bool cart_uart_tx_free(void);
+void cart_uart_tx_push_nb(uint8_t ch);
+void cart_uart_tx_irq_drain(void);
 void cart_putc(char c);
 void cart_puts(const char *s);
 void cart_printf(const char *fmt, ...);
