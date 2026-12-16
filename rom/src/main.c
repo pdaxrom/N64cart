@@ -78,7 +78,7 @@ int main(void)
     /* Flush previous game's SRAM/FlashRAM/EEPROM save before autoboot or USB init */
     rom_loader_flush_warm_save(boot_status_cb, NULL);
 
-    /* On cold boot, run autoboot countdown if configured (before loading wallpaper) */
+    /* Run autoboot countdown if configured (on both power-on and console Reset) */
     screen_autoboot_run();
 
     /* Start USB device interface after warm-reset save flush completes */

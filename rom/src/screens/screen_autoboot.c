@@ -17,6 +17,7 @@
 #include "screens/screen_autoboot.h"
 #include "ui/ui_core.h"
 #include "ui/ui_msgbox.h"
+#include "ui/ui_pin.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_window.h"
 
@@ -26,11 +27,30 @@ static void autoboot_status_cb(const char *message, void *user_data)
     ui_msgbox_status_show("Autoboot", message);
 }
 
+static void wait_cancel_release(void)
+{
+    while (1) {
+        joypad_poll();
+        keyboard_poll();
+        mouse_poll();
+        joypad_buttons_t held = joypad_get_buttons_held(JOYPAD_PORT_1);
+        mouse_state_t ms;
+        mouse_get_state(&ms);
+        kbd_event_t kev;
+        while (keyboard_poll_event(&kev)) {
+        }
+        if (!held.b && !ms.right_down) {
+            break;
+        }
+        wait_ms(10);
+    }
+}
+
 void screen_autoboot_run(void)
 {
     bool skip_flag = rom_loader_consume_skip_autoboot();
-    if (skip_flag || sys_reset_type() == RESET_WARM) {
-        syslog(LOG_INFO, "autoboot: skipped (%s)", skip_flag ? "manager reboot" : "warm reset");
+    if (skip_flag) {
+        syslog(LOG_INFO, "autoboot: skipped (manager reboot)");
         return;
     }
 
@@ -54,6 +74,7 @@ void screen_autoboot_run(void)
     uint32_t total_ticks = TICKS_FROM_MS(delay_ms);
     const char *rom_name = romfs_mgr_basename(cfg->autoboot);
 
+    bool has_pin = config_has_settings_pin();
     ui_window_t win = {
         .x = 24,
         .y = 68,
@@ -61,7 +82,7 @@ void screen_autoboot_run(void)
         .h = 104,
         .title = "Autoboot",
         .title_right = NULL,
-        .footer = "Hold [B] Cancel  [A] Boot Now",
+        .footer = has_pin ? "Hold [B] Manager (PIN)  [A] Boot" : "Hold [B] Cancel  [A] Boot Now",
     };
 
     while (1) {
@@ -114,8 +135,22 @@ void screen_autoboot_run(void)
         }
 
         if (pressed.b || held.b || kbd_cancel || ms.right_pressed || ms.right_down) {
-            syslog(LOG_INFO, "autoboot: cancelled by user");
-            return;
+            if (!has_pin) {
+                syslog(LOG_INFO, "autoboot: cancelled by user");
+                return;
+            }
+            wait_cancel_release();
+            char entered[5] = { 0 };
+            if (ui_pin_input("Manager Locked", "Enter 4-digit PIN", entered, true)) {
+                if (strcmp(entered, cfg->settings_pin) == 0) {
+                    syslog(LOG_INFO, "autoboot: cancelled by user (PIN verified)");
+                    return;
+                }
+                ui_msgbox_error("Manager Locked", "Wrong PIN!", NULL);
+            }
+            wait_cancel_release();
+            start_ticks = TICKS_READ();
+            continue;
         }
 
         if (pressed.a || pressed.start || kbd_boot || ms.left_pressed || elapsed >= total_ticks) {

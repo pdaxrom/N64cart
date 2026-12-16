@@ -230,12 +230,12 @@ Press `Z` (or `F10` / click `Z:Settings`) in the browser to open **Settings**:
 - **Window Opacity:** `0%–100%` translucency over the wallpaper.
 - **Background:** choose a wallpaper or disable it (`none`).
 - **Screensaver:** idle timeout (`Off`, `1`–`30 min`) and mode (`Signal Off` puts TV/monitor into standby by turning off VI sync; `Black Screen` blanks the framebuffer while keeping video sync).
-- **Autoboot:** configure an autoboot ROM and countdown delay (`500–5000 ms`). On power-on, hold/press `B` during countdown to enter the manager, or `A` to launch immediately. Console **Reset** always returns to the manager after saving game data.
+- **Autoboot:** configure an autoboot ROM and countdown delay (`500–5000 ms`). Runs on both power-on and console **Reset** (after flushing game save data to flash). Hold or press `B` during countdown to cancel and open the manager (prompts for the 4-digit Settings PIN if one is configured), or press `A` to launch immediately.
 - **RTC Date & Time:** manually view and set the cartridge's Joybus/PI RTC.
 - **LED / RGB LED:** adjust status LED or 24-bit WS2812 RGB channel brightness (`0–100%`).
 - **Mouse Settings:** enabled when an N64 mouse is connected; adjusts pointer speed (`1–10`) and scroll wheel sensitivity (`1–10`).
 - **Protect Files:** child-safe read-only mode that disables creating, renaming, moving, copying, editing, and deleting files/folders as well as config writes.
-- **Settings PIN:** optional 4-digit PIN to lock access to Settings. When a PIN is set, `/n64cart.cfg` is hidden from the on-console file browser (it remains accessible from a host PC over USB via `usb-romfs` if you ever need to view or clear the PIN).
+- **Settings PIN:** optional 4-digit PIN to lock access to Settings and cancelling Autoboot. When a PIN is set, `/n64cart.cfg` is hidden from the on-console file browser (it remains accessible from a host PC over USB via `usb-romfs` if you ever need to view or clear the PIN).
 - **System Information:** displays manager version, cartridge firmware version & git hash, board/region, flash chip & free space, RAM size, and RTC clock.
 
 ---
@@ -277,7 +277,7 @@ settings_pin=
 | `screensaver_min` | `0` (`off`), `1`, `3`, `5`, `10`, `15`, `30` | Idle timeout in minutes before turning off display output (default: `0` / Off) |
 | `screensaver_mode` | `signal_off`, `black` | `signal_off` disables VI sync; `black` blanks the frame while keeping sync (default: `signal_off`) |
 | `protect_files` | `0`, `1` | When `1`, disables file/folder writes, editing, deletion, and config changes (default: `0`) |
-| `settings_pin` | 4 digits or empty | Optional 4-digit PIN required to open Settings (hides `/n64cart.cfg` on-console when set) |
+| `settings_pin` | 4 digits or empty | Optional 4-digit PIN required to open Settings and cancel Autoboot (hides `/n64cart.cfg` on-console when set) |
 | `rom_opt` | `<path>\|<save>\|<tv>` | Optional per-ROM override lines (repeatable, up to 32 entries) for Save Type and TV Mode (`auto`, `ntsc`, `pal`, `mpal`) |
 
 ---

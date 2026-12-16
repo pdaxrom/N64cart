@@ -619,7 +619,7 @@ static const char *hint_for_item(int item_id, const settings_state_t *st)
     case SET_PROTECT_FILES:
         return "Block rename, delete, mkdir & menu edits";
     case SET_SETTINGS_PIN:
-        return "Require 4-digit PIN to open Settings";
+        return "PIN lock for Settings & Autoboot cancel";
     case SET_SYSTEM_INFO:
         return "View hardware, flash & firmware";
     default:
