@@ -62,6 +62,22 @@ void cart_uart_tx_irq_drain(void)
     cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
 }
 
+void cart_uart_tx_flush(void)
+{
+    for (;;) {
+        uint32_t save = cart_spin_lock(CART_SPINLOCK_UART_TX);
+        uart_tx_pump_locked();
+        bool empty = (uart_tx_tail == uart_tx_head);
+        cart_spin_unlock(CART_SPINLOCK_UART_TX, save);
+        if (empty) {
+            break;
+        }
+    }
+    uart_hw_t *uart = uart_get_hw(UART_ID);
+    while (uart->fr & UART_UARTFR_BUSY_BITS) {
+    }
+}
+
 static void cart_uart_write_raw(uint8_t ch)
 {
     for (;;) {
@@ -276,6 +292,10 @@ void cart_uart_tx_push_nb(uint8_t ch)
 }
 
 void cart_uart_tx_irq_drain(void)
+{
+}
+
+void cart_uart_tx_flush(void)
 {
 }
 

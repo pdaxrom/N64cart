@@ -94,6 +94,7 @@ void cart_uart_init(uint32_t baudrate);
 bool cart_uart_tx_free(void);
 void cart_uart_tx_push_nb(uint8_t ch);
 void cart_uart_tx_irq_drain(void);
+void cart_uart_tx_flush(void);
 void cart_putc(char c);
 void cart_puts(const char *s);
 void cart_printf(const char *fmt, ...);

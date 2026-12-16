@@ -31,6 +31,8 @@ void flash_spi_mode(void);
 
 void flash_config(void);
 
+void flash_wait_ready(void);
+
 bool flash_erase_sector(uint32_t addr);
 
 bool flash_write_page(uint32_t addr, const uint8_t * buffer);

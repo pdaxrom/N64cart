@@ -135,6 +135,12 @@ static void xflash_wait_ready(void)
     } while (stat & 0x1);
 }
 
+void flash_wait_ready(void)
+{
+    flash_cs_force(1);
+    xflash_wait_ready();
+}
+
 static inline void xflash_put_cmd_addr(uint8_t cmd, uint32_t addr)
 {
     flash_cs_force(0);

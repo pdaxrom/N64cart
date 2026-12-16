@@ -877,9 +877,7 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
                 reset_usb_boot(0, 0);
 #endif
             } else if (req->type == CART_REBOOT) {
-                cart_printf("reboot ...\n");
-                n64_rtc_prepare_reboot();
-                watchdog_reboot(0, 0, 100);
+                cart_request_reboot();
             }
             return;
         } else if (req->type == CART_READ_SEC || req->type == CART_READ_SEC_CONT) {

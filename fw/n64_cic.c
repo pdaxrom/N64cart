@@ -33,7 +33,6 @@ Data Line, Bidir (DIO):  CIC Pin 15
 #include "cart_sys.h"
 #include "flashrom.h"
 #include "hardware/gpio.h"
-#include "hardware/watchdog.h"
 #include "main.h"
 #include "n64.h"
 #include "n64_pi.h"
@@ -61,6 +60,8 @@ Data Line, Bidir (DIO):  CIC Pin 15
 
 #define CIC_NV_MAGIC            0x43494331 /* "CIC1" */
 #define CIC_MISMATCH_TIMEOUT_US 800000ull  /* 800 ms of DCLK silence without PI/Compare auth */
+#define CIC_MISMATCH_MIN_EDGES  20         /* Require real CIC clocking, not power-down glitches */
+#define CIC_RESET_DEBOUNCE_US   10000      /* Confirm N64_COLD_RESET stays high before flash write */
 
 typedef struct {
     uint32_t magic;
@@ -148,7 +149,7 @@ static void cic_save_region(uint8_t is_pal)
     };
     memcpy(page, &nv, sizeof(nv));
 
-    multicore_reset_core1();
+    cart_stop_core1_safe();
     flash_quad_exit_cont_read_mode();
     flash_spi_mode();
     flash_erase_sector(cic_nv_offset);
@@ -258,7 +259,7 @@ static bool check_running(void)
     }
 #endif
 
-    if (gpio_get(N64_COLD_RESET) == 0) {
+    if (gpio_get(N64_COLD_RESET) == 0 || cart_reboot_requested()) {
         n64_uart_ctrl_reset();
 #ifdef DEBUG_INFO
         cart_printf("Reset the CIC\n");
@@ -270,7 +271,7 @@ static bool check_running(void)
     if (!cic_authenticated) {
         if (n64_pi_rom_seen()) {
             cic_authenticated = true;
-        } else if (cic_dclk_edges >= 2 &&
+        } else if (cic_dclk_edges >= CIC_MISMATCH_MIN_EDGES &&
                    (cart_time_us_64() - cic_last_dclk_us) >= CIC_MISMATCH_TIMEOUT_US) {
             cic_region_mismatch = true;
             return false;
@@ -287,13 +288,13 @@ static unsigned char ReadBits(int n)
     cic_in_count = n;
     while (cic_in_count--) {
         while (gpio_get(N64_CIC_DCLK) && check_running()) ;
-        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0) {
+        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0 || cart_reboot_requested()) {
             return cic_in_bits;
         }
         cic_in_bits <<= 1;
         cic_in_bits |= gpio_get(N64_CIC_DIO) ? 1 : 0;
         while (!gpio_get(N64_CIC_DCLK) && check_running()) ;
-        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0) {
+        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0 || cart_reboot_requested()) {
             return cic_in_bits;
         }
         cic_dclk_edges++;
@@ -308,7 +309,7 @@ static void WriteBits(unsigned char b, int n)
     cic_out_count = n;
     while (cic_out_count--) {
         while (gpio_get(N64_CIC_DCLK) && check_running()) ;
-        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0) {
+        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0 || cart_reboot_requested()) {
             gpio_set_dir(N64_CIC_DIO, GPIO_IN);
             return;
         }
@@ -319,7 +320,7 @@ static void WriteBits(unsigned char b, int n)
         cic_out_bits <<= 1;
         while (!gpio_get(N64_CIC_DCLK) && check_running()) ;
         gpio_set_dir(N64_CIC_DIO, GPIO_IN);
-        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0) {
+        if (cic_region_mismatch || gpio_get(N64_COLD_RESET) == 0 || cart_reboot_requested()) {
             return;
         }
         cic_dclk_edges++;
@@ -648,6 +649,9 @@ static void cic_run(void)
 
     // Wait for reset to be released
     while (gpio_get(N64_COLD_RESET) == 0) {
+        if (cart_reboot_requested()) {
+            cart_reboot();
+        }
         tight_loop_contents();
     }
 #ifdef DEBUG_INFO
@@ -735,7 +739,9 @@ static void cic_run(void)
         // 01 (die)
         default:
 #if CONFIG_CIC_AUTO_REGION
-            if (!cic_authenticated && !n64_pi_rom_seen()) {
+            if (!cic_authenticated && !n64_pi_rom_seen() &&
+                    cic_dclk_edges >= CIC_MISMATCH_MIN_EDGES &&
+                    gpio_get(N64_COLD_RESET) != 0 && !cart_reboot_requested()) {
                 cic_region_mismatch = true;
                 goto cic_exit;
             }
@@ -747,29 +753,40 @@ static void cic_run(void)
 cic_exit:
 #if CONFIG_CIC_AUTO_REGION
     if (cic_region_mismatch) {
-        uint8_t next_region = isPal ? REGION_NTSC : REGION_PAL;
-        cart_printf("CIC region mismatch (%s), switching to %s (power-cycle console)\n",
-                    isPal ? "PAL" : "NTSC", next_region ? "PAL" : "NTSC");
-        cic_region_pal = next_region;
-        cic_save_region(next_region);
-
-        bool led_on = true;
-        uint64_t blink_us = cart_time_us_64();
-        cic_set_mismatch_led(led_on);
-
-        while (gpio_get(N64_COLD_RESET) != 0) {
-            if (gpio_get(N64_CIC_DCLK) == 0) {
-                cic_set_mismatch_led(false);
-                return;
-            }
-            uint64_t now = cart_time_us_64();
-            if (now - blink_us >= 250000ull) {
-                blink_us = now;
-                led_on = !led_on;
-                cic_set_mismatch_led(led_on);
+        /* Confirm console is still powered on (not collapsing during power-off) */
+        bool stable = true;
+        uint32_t t0 = cart_time_us_32();
+        while ((uint32_t)(cart_time_us_32() - t0) < CIC_RESET_DEBOUNCE_US) {
+            if (gpio_get(N64_COLD_RESET) == 0 || cart_reboot_requested()) {
+                stable = false;
+                break;
             }
         }
-        cic_set_mismatch_led(false);
+        if (stable) {
+            uint8_t next_region = isPal ? REGION_NTSC : REGION_PAL;
+            cart_printf("CIC region mismatch (%s), switching to %s (power-cycle console)\n",
+                        isPal ? "PAL" : "NTSC", next_region ? "PAL" : "NTSC");
+            cic_region_pal = next_region;
+            cic_save_region(next_region);
+
+            bool led_on = true;
+            uint64_t blink_us = cart_time_us_64();
+            cic_set_mismatch_led(led_on);
+
+            while (gpio_get(N64_COLD_RESET) != 0 && !cart_reboot_requested()) {
+                if (gpio_get(N64_CIC_DCLK) == 0) {
+                    cic_set_mismatch_led(false);
+                    return;
+                }
+                uint64_t now = cart_time_us_64();
+                if (now - blink_us >= 250000ull) {
+                    blink_us = now;
+                    led_on = !led_on;
+                    cic_set_mismatch_led(led_on);
+                }
+            }
+            cic_set_mismatch_led(false);
+        }
     }
 #endif
 
@@ -777,11 +794,7 @@ cic_exit:
     cart_printf("CIC Emulator core finished!\n");
 #endif
 
-    //    restore_rom_lookup();
-    //    n64_pi_restart();
-    cart_puts("reboot ...\n");
-    n64_rtc_prepare_reboot();
-    watchdog_reboot(0, 0, 100);
+    cart_reboot();
 }
 
 void cic_main(void)

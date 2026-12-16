@@ -51,6 +51,10 @@ bool romfs_flash_sector_writable(uint32_t offset);
 
 void n64_pi_restart(void);
 void wait_core1_rom_ready(void);
+void cart_stop_core1_safe(void);
+void cart_request_reboot(void);
+bool cart_reboot_requested(void);
+void __attribute__((noreturn)) cart_reboot(void);
 
 uint32_t n64_int_lock(void);
 void n64_int_unlock(uint32_t save);

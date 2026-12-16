@@ -14,6 +14,8 @@
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
+#include "hardware/watchdog.h"
+#include "hardware/structs/ssi.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "n64.h"
 #include "n64_pi.h"
@@ -41,6 +43,8 @@ static const struct flash_chip flash_chip[] = {
 static const struct flash_chip *used_flash_chip;
 static bool flash_in_quad_mode = false;
 static volatile bool core1_rom_ready = false;
+static volatile bool reboot_requested = false;
+static volatile uint32_t reboot_request_us = 0;
 
 // #define DEBUG_FS 1
 
@@ -130,9 +134,61 @@ const struct flash_chip *get_flash_info(void)
     return used_flash_chip;
 }
 
+void cart_stop_core1_safe(void)
+{
+    uint32_t s_int = cart_spin_lock(CART_SPINLOCK_N64_INT);
+    uint32_t s_rtc = cart_spin_lock(CART_SPINLOCK_N64_RTC);
+    uint32_t s_tx = cart_spin_lock(CART_SPINLOCK_UART_TX);
+    multicore_reset_core1();
+    cart_spin_unlock(CART_SPINLOCK_UART_TX, s_tx);
+    cart_spin_unlock(CART_SPINLOCK_N64_RTC, s_rtc);
+    cart_spin_unlock(CART_SPINLOCK_N64_INT, s_int);
+}
+
+void cart_request_reboot(void)
+{
+    reboot_request_us = cart_time_us_32();
+    __dmb();
+    reboot_requested = true;
+}
+
+bool cart_reboot_requested(void)
+{
+    if (!reboot_requested) {
+        return false;
+    }
+    /* Allow USB SIE ~15 ms to finish transmitting ACK_NOERROR to host */
+    return (uint32_t)(cart_time_us_32() - reboot_request_us) >= 15000;
+}
+
+void __attribute__((noreturn)) cart_reboot(void)
+{
+    cart_puts("reboot ...\n");
+    n64_rtc_prepare_reboot();
+
+    cart_stop_core1_safe();
+
+    /* Return external SPI flash from 32-bit QSPI continuous read to idle SPI before reset */
+    if ((ssi_hw->ctrlr0 & SSI_CTRLR0_SPI_FRF_BITS) ==
+            (SSI_CTRLR0_SPI_FRF_VALUE_QUAD << SSI_CTRLR0_SPI_FRF_LSB)) {
+        flash_quad_exit_cont_read_mode();
+        flash_spi_mode();
+    }
+    flash_in_quad_mode = false;
+    flash_wait_ready();
+
+    cart_uart_tx_flush();
+
+    __asm__ volatile("cpsid i" ::: "memory");
+    watchdog_reboot(0, 0, 1);
+    for (;;) {
+        __asm__ volatile("wfi");
+    }
+}
+
 void n64_pi_restart(void)
 {
-    multicore_reset_core1();
+    cart_stop_core1_safe();
     multicore_launch_core1(n64_pi);
 }
 
