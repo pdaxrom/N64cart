@@ -77,6 +77,7 @@ static uint32_t cic_dclk_edges = 0;
 static uint64_t cic_last_dclk_us = 0;
 static bool cic_authenticated = false;
 static bool cic_region_mismatch = false;
+static bool cic_nmi_active = false;
 
 static void cic_set_mismatch_led(bool on)
 {
@@ -251,11 +252,16 @@ static bool check_running(void)
 {
 #ifndef N64CART_RP2040_PICO
     if (gpio_get(N64_NMI) == 0) {
+        if (!cic_nmi_active) {
+            cic_nmi_active = true;
 #ifdef DEBUG_INFO
-        cart_printf("N64 NMI\n");
+            cart_printf("N64 NMI\n");
 #endif
-        n64_uart_ctrl_reset();
-        restore_rom_lookup();
+            n64_uart_ctrl_reset();
+            restore_rom_lookup();
+        }
+    } else {
+        cic_nmi_active = false;
     }
 #endif
 
@@ -662,6 +668,7 @@ static void cic_run(void)
     cic_last_dclk_us = 0;
     cic_authenticated = false;
     cic_region_mismatch = false;
+    cic_nmi_active = false;
     n64_pi_reset_rom_seen();
 
     // read the region setting

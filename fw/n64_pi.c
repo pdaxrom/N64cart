@@ -229,7 +229,7 @@ uint16_t *pi_rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
 uint8_t *si_eeprom = &pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2];
 
 static uint16_t *sram_16 = (uint16_t *) pi_sram;
-static const uint16_t *rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
+static const uint16_t * volatile rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
 static volatile bool pi_rom_seen = false;
 
 bool n64_pi_rom_seen(void)
@@ -245,11 +245,13 @@ void n64_pi_reset_rom_seen(void)
 void backup_rom_lookup(void)
 {
     memmove(&pi_rom_lookup[ROMFS_FLASH_SECTOR * 4], pi_rom_lookup, ROMFS_FLASH_SECTOR * 4 * 2);
+    rom_lookup = &pi_rom_lookup[ROMFS_FLASH_SECTOR * 4];
+    __dmb();
 }
 
 void restore_rom_lookup(void)
 {
-    memmove(pi_rom_lookup, &pi_rom_lookup[ROMFS_FLASH_SECTOR * 4], ROMFS_FLASH_SECTOR * 4 * 2);
+    rom_lookup = &pi_rom_lookup[ROMFS_FLASH_SECTOR * 4];
     __dmb();
 }
 
@@ -727,9 +729,10 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
 
 static uint32_t __attribute__((noinline)) pi_rom_burst_start(uint32_t pi_addr)
 {
+    const uint16_t *lut = rom_lookup;
     uint32_t page = (pi_addr & 0x3ffffff) >> 12;
     uint32_t page_off = pi_addr & 0xfff;
-    uint32_t sector = rom_lookup[page];
+    uint32_t sector = lut[page];
     uint32_t mapped_addr = (sector << 12) | page_off;
     uint32_t burst = FLASH_QUAD_BURST_WORDS;
     uint32_t rem_words = (0x1000 - page_off) >> 1;
@@ -739,7 +742,7 @@ static uint32_t __attribute__((noinline)) pi_rom_burst_start(uint32_t pi_addr)
             burst = 1;
         } else {
             uint32_t next_page = (page + 1) & 0x3fff;
-            if (rom_lookup[next_page] != sector + 1) {
+            if (lut[next_page] != sector + 1) {
                 burst = rem_words;
             }
         }
@@ -807,12 +810,17 @@ void n64_pi(void)
     pio_clear_instruction_memory(pio);
     uint offset = pio_add_program(pio, &pi_program);
     pi_program_init(pio, 0, offset);
-    pio_sm_set_enabled(pio, 0, true);
 
-    // Wait for reset to be released
+    // Wait for reset to be released before enabling PIO so unpowered/ramping
+    // PI bus lines (e.g. when RP2040 is powered via USB) cannot push garbage
+    // into RX FIFO or desync SM0 before the first real ALEH.
     while (gpio_get(N64_COLD_RESET) == 0) {
         tight_loop_contents();
     }
+
+    pio_sm_clear_fifos(pio, 0);
+    pio_sm_restart(pio, 0);
+    pio_sm_set_enabled(pio, 0, true);
 
     uint32_t last_addr = 0;
 
@@ -882,6 +890,8 @@ void n64_pi(void)
                 } while (true);
             } else if (!(sys64_ctrl_reg & 0x200)) {
                 const uint32_t sram_total_words = sizeof(pi_sram) >> 1;
+                const uint32_t lut_start = SRAM_1MBIT_SIZE >> 1;
+                const uint32_t lut_end = lut_start + (ROMFS_FLASH_SECTOR * 4);
                 sram_address = (last_addr & 0x3ffff) >> 1;
                 uint32_t next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
                 do {
@@ -896,6 +906,9 @@ void n64_pi(void)
                     } else if (addr & 1) {
                         if (sram_address < sram_total_words) {
                             sram_16[sram_address] = addr >> 16;
+                            if (sram_address >= lut_start && sram_address < lut_end) {
+                                rom_lookup = pi_rom_lookup;
+                            }
                         }
                         sram_address++;
                         next_word = (sram_address < sram_total_words) ? sram_16[sram_address] : 0;
@@ -1099,6 +1112,14 @@ void n64_pi(void)
         } else
 #endif
         if (__builtin_expect(last_addr >= 0x10000000 && last_addr <= 0x1FBFFFFF, 1)) {
+            if (__builtin_expect(!(sys64_ctrl_reg & 0x10), 0)) {
+                /* Recover QSPI continuous read if Reset interrupted manual SPI flash I/O */
+                flash_spi_mode();
+                flash_wait_ready();
+                flash_quad_cont_read_mode();
+                sys64_ctrl_reg |= 0x11;
+                rom_burst_dirty = false;
+            }
             pi_rom_seen = true;
             addr = handle_rom_pi(pio, last_addr, rom_burst_dirty);
             rom_burst_dirty = true;
