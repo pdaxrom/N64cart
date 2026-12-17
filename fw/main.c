@@ -19,6 +19,7 @@
 #include "hardware/structs/xip_ctrl.h"
 #include "n64.h"
 #include "n64_pi.h"
+#include "pico/bootrom.h"
 #include "pico/multicore.h"
 #include "romfs/romfs.h"
 #include "romfs/romfs_flash.h"
@@ -43,7 +44,9 @@ static const struct flash_chip flash_chip[] = {
 static const struct flash_chip *used_flash_chip;
 static bool flash_in_quad_mode = false;
 static volatile bool core1_rom_ready = false;
+static volatile bool core1_rom_ok = false;
 static volatile bool reboot_requested = false;
+static volatile bool bootloader_requested = false;
 static volatile uint32_t reboot_request_us = 0;
 
 // #define DEBUG_FS 1
@@ -147,6 +150,15 @@ void cart_stop_core1_safe(void)
 
 void cart_request_reboot(void)
 {
+    bootloader_requested = false;
+    reboot_request_us = cart_time_us_32();
+    __dmb();
+    reboot_requested = true;
+}
+
+void cart_request_bootloader(void)
+{
+    bootloader_requested = true;
     reboot_request_us = cart_time_us_32();
     __dmb();
     reboot_requested = true;
@@ -163,7 +175,8 @@ bool cart_reboot_requested(void)
 
 void __attribute__((noreturn)) cart_reboot(void)
 {
-    cart_puts("reboot ...\n");
+    bool to_bootloader = bootloader_requested;
+    cart_puts(to_bootloader ? "reset to bootloader ...\n" : "reboot ...\n");
     n64_rtc_prepare_reboot();
 
     cart_stop_core1_safe();
@@ -180,6 +193,13 @@ void __attribute__((noreturn)) cart_reboot(void)
     cart_uart_tx_flush();
 
     __asm__ volatile("cpsid i" ::: "memory");
+    if (to_bootloader) {
+#if defined(PICO_DEFAULT_LED_PIN) && !(defined(PICO_LED_WS2812) && (PICO_LED_WS2812 == 1))
+        reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
+#else
+        reset_usb_boot(0, 0);
+#endif
+    }
     watchdog_reboot(0, 0, 1);
     for (;;) {
         __asm__ volatile("wfi");
@@ -306,9 +326,15 @@ static bool boot_load_manager_rom(void)
     return true;
 }
 
+bool cart_core1_rom_ok(void)
+{
+    return core1_rom_ok;
+}
+
 static void core1_boot_and_pi(void)
 {
     bool ok = boot_load_manager_rom();
+    core1_rom_ok = ok;
     __dmb();
     core1_rom_ready = true;
     if (!ok) {

@@ -322,9 +322,11 @@ void flash_quad_cont_read_mode(void)
     ssi_hw->dr0 = 0;
 #endif
     ssi_hw->dr0 = MODE_CONTINUOS_READ;
-    while (!(ssi_hw->sr & SSI_SR_RFNE_BITS) && (ssi_hw->sr & SSI_SR_BUSY_BITS)) {
+    while (!(ssi_hw->sr & SSI_SR_RFNE_BITS)) {
     }
     (void)ssi_hw->dr0;
+    while (ssi_hw->sr & SSI_SR_BUSY_BITS) {
+    }
 
     ssi_hw->ssienr = 0;
 

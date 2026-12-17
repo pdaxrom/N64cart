@@ -60,7 +60,7 @@ Data Line, Bidir (DIO):  CIC Pin 15
 
 #define CIC_NV_MAGIC            0x43494331 /* "CIC1" */
 #define CIC_MISMATCH_TIMEOUT_US 800000ull  /* 800 ms of DCLK silence without PI/Compare auth */
-#define CIC_MISMATCH_MIN_EDGES  20         /* Require real CIC clocking, not power-down glitches */
+#define CIC_MISMATCH_MIN_EDGES  2          /* Region bit is sent on DCLK edge #2 of hello */
 #define CIC_RESET_DEBOUNCE_US   10000      /* Confirm N64_COLD_RESET stays high before flash write */
 
 typedef struct {
@@ -277,7 +277,8 @@ static bool check_running(void)
     if (!cic_authenticated) {
         if (n64_pi_rom_seen()) {
             cic_authenticated = true;
-        } else if (cic_dclk_edges >= CIC_MISMATCH_MIN_EDGES &&
+        } else if (cart_core1_rom_ok() &&
+                   cic_dclk_edges >= CIC_MISMATCH_MIN_EDGES &&
                    (cart_time_us_64() - cic_last_dclk_us) >= CIC_MISMATCH_TIMEOUT_US) {
             cic_region_mismatch = true;
             return false;
@@ -746,7 +747,7 @@ static void cic_run(void)
         // 01 (die)
         default:
 #if CONFIG_CIC_AUTO_REGION
-            if (!cic_authenticated && !n64_pi_rom_seen() &&
+            if (!cic_authenticated && !n64_pi_rom_seen() && cart_core1_rom_ok() &&
                     cic_dclk_edges >= CIC_MISMATCH_MIN_EDGES &&
                     gpio_get(N64_COLD_RESET) != 0 && !cart_reboot_requested()) {
                 cic_region_mismatch = true;

@@ -870,12 +870,7 @@ void ep1_out_handler(uint8_t *buf, uint16_t len)
             usb_start_transfer(ep_out, (uint8_t *) & ackn, sizeof(struct ack_header));
 
             if (req->type == BOOTLOADER_MODE) {
-                cart_printf("reset to bootloader ...\n");
-#ifdef PICO_DEFAULT_LED_PIN
-                reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
-#else
-                reset_usb_boot(0, 0);
-#endif
+                cart_request_bootloader();
             } else if (req->type == CART_REBOOT) {
                 cart_request_reboot();
             }
