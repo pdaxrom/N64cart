@@ -44,6 +44,8 @@ All supported input devices are auto-detected across **Ports 1–4** and can be 
 - **Randnet Keyboard (`RND-001` or compatible `usb2n64-adapter`):** full typing in text inputs, adaptive on-screen keyboard (hides automatically when typing on the physical keyboard and reappears if gamepad buttons are pressed), cursor-based line editing, file manager hotkeys, and unlocks the built-in **Text Editor**.
 - **N64 Mouse (`NUS-017` or compatible `usb2n64-adapter`):** flicker-free software cursor, single-click selection, double-click open/launch, right-click context menu / back, middle-click multi-select, scroll wheel navigation, clickable window footer buttons, clickable `< >` / `^ v` value arrows, and scrollbar / RGB slider dragging. Pointer speed and wheel sensitivity can be tuned live in **Settings -> Mouse Settings**.
 
+> **Power note for externally powered adapters:** if you use an externally powered USB-to-N64 adapter (for example, a Raspberry Pi Pico powered from a 5 V USB Y-cable), avoid leaving it powered while the N64 is off unless its `DATA` line is true open-drain (with pull-up referenced to the N64's own `+3.3V`) and it does not backfeed the controller port `3.3V` pin. Backpowering the console's `+3.3V` rail through the controller port can prevent a clean Power-On Reset and cause failed cold boots when the cartridge is not connected to USB.
+
 ---
 
 ## Controls

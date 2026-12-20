@@ -190,6 +190,13 @@ Leave R1 and R6 unpopulated.
 
 If LED3 is populated, leave R1 and D2 unpopulated.
 
+For `Q1`, a low-`R_DS(on)` logic-level P-MOSFET such as `AO3401A` or `SI2301` (SOT-23, pin-compatible with `BSS84`) is recommended instead of `BSS84` to minimize voltage drop on `+3V3` when the cartridge is powered from the N64 without USB.
+
+### Power & peripheral recommendations
+
+- **Avoid backpowering the console through controller ports:** externally powered USB-to-N64 adapters (e.g., Raspberry Pi Pico keyboard/mouse/gamepad adapters fed from an external 5 V USB Y-cable) remain live when the N64 is switched off. Even if the controller port `3.3V` pin is not wired, a `3.3V` pull-up or active-high `DATA` line can backpower the N64's `+3.3V` rail through PIF input ESD diodes, preventing a clean Power-On Reset and causing failed cold boots when N64cart runs without USB power. Either power the adapter only when the console is on, or isolate it (do not backfeed the port `3.3V` pin and drive `DATA` as true open-drain with its pull-up referenced to the console's own `+3.3V`).
+- **Aging console capacitors:** if cold boots without USB are still intermittent on an older N64 even with all external adapters unplugged, check the console's `+3.3V` SMD electrolytic filter capacitors (`C15`/`C16` `220 uF` and the `68 uF` rail caps around RCP/PIF/cartridge slot).
+
 ## Build firmware
 
 Install the Pico SDK before building the firmware.
