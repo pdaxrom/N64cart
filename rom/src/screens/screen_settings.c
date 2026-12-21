@@ -398,6 +398,7 @@ static void show_system_info(void)
     char line_mgr[48];
     char line_fw[48];
     char line_board[48];
+    char line_uart[48];
     char line_tv[48];
     char line_res[48];
     char line_flash[48];
@@ -427,8 +428,17 @@ static void show_system_info(void)
             snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s)",
                      n64cart_board_name(hw_caps), cic_reg);
         }
+        if (hw_caps & N64CART_CAP_UART) {
+            snprintf(line_uart, sizeof(line_uart), "UART: %s%s%s",
+                     (hw_caps & N64CART_CAP_UART_QUIET) ? "Quiet" : "Basic",
+                     (hw_caps & N64CART_CAP_UART_IRQ) ? ", IRQ" : "",
+                     (hw_caps & N64CART_CAP_UART_TX_BUF) ? ", TXBuf" : "");
+        } else {
+            snprintf(line_uart, sizeof(line_uart), "UART: None");
+        }
     } else {
         line_board[0] = '\0';
+        line_uart[0] = '\0';
     }
 
     snprintf(line_tv, sizeof(line_tv), "Video: %s  RDRAM: %d MB",
@@ -442,12 +452,15 @@ static void show_system_info(void)
     snprintf(line_romfs, sizeof(line_romfs), "ROMFS Free: %s", free_str);
     snprintf(line_rtc, sizeof(line_rtc), "RTC: %s", rtc_buf);
 
-    const char *lines[9];
+    const char *lines[10];
     int line_count = 0;
     lines[line_count++] = line_mgr;
     lines[line_count++] = line_fw;
     if (line_board[0] != '\0') {
         lines[line_count++] = line_board;
+    }
+    if (line_uart[0] != '\0') {
+        lines[line_count++] = line_uart;
     }
     lines[line_count++] = line_tv;
     lines[line_count++] = line_res;
