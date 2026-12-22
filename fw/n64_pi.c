@@ -224,7 +224,8 @@ static void n64_uart_ctrl_write(uint16_t ctrl_reg)
 #endif
 }
 
-uint8_t pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2 + 2048 + 512] __attribute__((aligned(4)));
+uint8_t pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2 + 2048 + 512]
+    __attribute__((section(".heap.pi_sram"), aligned(4)));
 uint16_t *pi_rom_lookup = (uint16_t *) & pi_sram[SRAM_1MBIT_SIZE];
 uint8_t *si_eeprom = &pi_sram[SRAM_1MBIT_SIZE + ROMFS_FLASH_SECTOR * 4 * 2 * 2];
 

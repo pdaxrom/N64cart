@@ -28,6 +28,7 @@
 
 #include "pico/asm_helper.S"
 #include "hardware/regs/addressmap.h"
+#include "hardware/regs/rosc.h"
 #include "hardware/regs/ssi.h"
 #include "hardware/regs/pads_qspi.h"
 
@@ -97,6 +98,14 @@ pico_default_asm_setup
 regular_func _stage2_boot
     push {lr}
 
+    // Speed up ROSC from default div=16 (~6.5 MHz) to div=2 (~52 MHz, max 96 MHz)
+    // so crt0 copy-to-RAM completes in ~8 ms instead of ~60-90 ms on cold N64 boot.
+    ldr r3, =ROSC_BASE
+    movs r0, #(ROSC_DIV_VALUE_PASS >> 4)
+    lsls r0, #4
+    adds r0, #2
+    str r0, [r3, #ROSC_DIV_OFFSET]
+
     // Set pad configuration:
     // - SCLK 8mA drive, no slew limiting
     // - SDx disable input Schmitt to reduce delay
@@ -149,9 +158,9 @@ program_sregs:
     str r1, [r3, #SSI_SSIENR_OFFSET]
 
     // Check whether SR needs updating
-    ldr r0, =CMD_READ_STATUS
+    movs r0, #CMD_READ_STATUS
     bl read_flash_sreg
-    ldr r2, =SREG_DATA
+    movs r2, #SREG_DATA
     cmp r0, r2
     beq skip_sreg_programming
 

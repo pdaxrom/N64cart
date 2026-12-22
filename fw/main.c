@@ -322,6 +322,9 @@ static bool boot_load_manager_rom(void)
         memset(&pi_rom_lookup[num_sectors], 0, (16384 - num_sectors) * sizeof(uint16_t));
     }
 
+    /* Zero Joybus EEPROM + 512-byte RMRAM flags (pi_sram is in NOLOAD .heap for fast cold boot) */
+    memset(si_eeprom, 0, 2048 + 512);
+
     backup_rom_lookup();
     return true;
 }

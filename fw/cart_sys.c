@@ -14,7 +14,7 @@
 
 #define CART_UART_TX_BUF_MASK   (CART_UART_TX_BUF_SIZE - 1)
 
-static uint8_t uart_tx_buf[CART_UART_TX_BUF_SIZE];
+static uint8_t uart_tx_buf[CART_UART_TX_BUF_SIZE] __attribute__((section(".heap.uart_tx_buf")));
 static volatile uint16_t uart_tx_head = 0;
 static volatile uint16_t uart_tx_tail = 0;
 
