@@ -12,6 +12,7 @@
 #include "../../../fw/romfs/romfs.h"
 
 #include "syslog.h"
+#include "core/bootenv.h"
 #include "core/config.h"
 #include "core/file_ops.h"
 #include "core/keyboard.h"
@@ -19,6 +20,7 @@
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/rtc_util.h"
+#include "screens/screen_bootenv.h"
 #include "screens/screen_browser.h"
 #include "screens/screen_cheats.h"
 #include "screens/screen_cpak.h"
@@ -338,9 +340,18 @@ static void show_file_info(const file_entry_t *e)
                 lines[count++] = line_extra2;
             }
         }
-        if (has_opt && ro.tv_mode != CONFIG_TV_AUTO) {
-            snprintf(line_extra3, sizeof(line_extra3), "TV Mode: %s (Custom)",
-                     config_tv_mode_label((config_tv_mode_t)ro.tv_mode));
+        if (has_opt && (ro.tv_mode != CONFIG_TV_AUTO || ro.save_file[0] != '\0' ||
+                        ro.bootenv_mode != CONFIG_BOOTENV_OFF)) {
+            if (ro.save_file[0] != '\0') {
+                snprintf(line_extra3, sizeof(line_extra3), "Save File: %s",
+                         romfs_mgr_basename(ro.save_file));
+            } else if (ro.bootenv_mode != CONFIG_BOOTENV_OFF) {
+                snprintf(line_extra3, sizeof(line_extra3), "IP64 BootEnv: %s",
+                         config_bootenv_mode_label((config_bootenv_mode_t)ro.bootenv_mode));
+            } else {
+                snprintf(line_extra3, sizeof(line_extra3), "TV Mode: %s (Custom)",
+                         config_tv_mode_label((config_tv_mode_t)ro.tv_mode));
+            }
             lines[count++] = line_extra3;
         }
     } else if (e->kind == FILE_KIND_MPK) {
@@ -351,6 +362,19 @@ static void show_file_info(const file_entry_t *e)
             snprintf(line_extra1, sizeof(line_extra1), "Banks: Invalid size");
         }
         lines[count++] = line_extra1;
+    } else if (!e->is_dir && romfs_mgr_has_ext(e->name, "SRA") && e->size == BOOTENV_SRAM_SIZE) {
+        static bootenv_list_t info_env;
+        bootenv_status_t st = BOOTENV_STATUS_INVALID;
+        if (bootenv_load_sra_file(e->path, &info_env, &st)) {
+            if (st == BOOTENV_STATUS_OK) {
+                snprintf(line_extra1, sizeof(line_extra1), "IP64 BootEnv: OK (%d var%s)",
+                         info_env.count, info_env.count == 1 ? "" : "s");
+            } else {
+                snprintf(line_extra1, sizeof(line_extra1), "IP64 BootEnv: %s",
+                         bootenv_status_label(st));
+            }
+            lines[count++] = line_extra1;
+        }
     }
 
     ui_msgbox_lines("File Info", lines, count);
@@ -614,6 +638,7 @@ enum {
     ACT_OPEN = 1,
     ACT_CHEATS,
     ACT_ROM_OPTS,
+    ACT_BOOTENV_SRA,
     ACT_VIEW_TEXT,
     ACT_EDIT_TEXT,
     ACT_RESTORE_MPK,
@@ -737,6 +762,11 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
                     labels[count] = "Restore to Pak";
                     actions[count++] = ACT_RESTORE_MPK;
                 }
+            } else if (romfs_mgr_has_ext(e->name, "SRA") && e->size == BOOTENV_SRAM_SIZE) {
+                labels[count] = "IP64 Boot Env...";
+                actions[count++] = ACT_BOOTENV_SRA;
+                labels[count] = "View as Text";
+                actions[count++] = ACT_VIEW_TEXT;
             } else if (e->kind == FILE_KIND_N64_ROM || e->kind == FILE_KIND_EMU_ROM) {
                 labels[count] = "Run ROM";
                 actions[count++] = ACT_OPEN;
@@ -850,6 +880,10 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
         if (screen_rom_opts_open(e->path)) {
             launch_selected_file(e, list, bsel);
         }
+        break;
+
+    case ACT_BOOTENV_SRA:
+        screen_bootenv_open_sra(e->path);
         break;
 
     case ACT_VIEW_TEXT:

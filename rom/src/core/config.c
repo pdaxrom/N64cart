@@ -37,7 +37,7 @@ static bool cfg_dirty = false;
 static rom_opt_t rom_opts[CONFIG_ROM_OPTS_MAX];
 static int rom_opt_count = 0;
 static uint8_t cfg_io_buffer[ROMFS_FLASH_SECTOR];
-static char cfg_save_buffer[ROMFS_FLASH_SECTOR];
+static char cfg_save_buffer[ROMFS_FLASH_SECTOR * 2];
 
 int config_save_type_count(void)
 {
@@ -148,6 +148,38 @@ config_tv_mode_t config_tv_mode_from_key(const char *key)
         return CONFIG_TV_MPAL;
     }
     return CONFIG_TV_AUTO;
+}
+
+const char *config_bootenv_mode_label(config_bootenv_mode_t mode)
+{
+    switch (mode) {
+    case CONFIG_BOOTENV_OVERRIDE: return "Override (.env)";
+    case CONFIG_BOOTENV_CLEAR:    return "Clear (0..511)";
+    default:                      return "Off (.sra)";
+    }
+}
+
+const char *config_bootenv_mode_key(config_bootenv_mode_t mode)
+{
+    switch (mode) {
+    case CONFIG_BOOTENV_OVERRIDE: return "env";
+    case CONFIG_BOOTENV_CLEAR:    return "clear";
+    default:                      return "off";
+    }
+}
+
+config_bootenv_mode_t config_bootenv_mode_from_key(const char *key)
+{
+    if (!key) {
+        return CONFIG_BOOTENV_OFF;
+    }
+    if (strcasecmp(key, "env") == 0 || strcasecmp(key, "override") == 0) {
+        return CONFIG_BOOTENV_OVERRIDE;
+    }
+    if (strcasecmp(key, "clear") == 0) {
+        return CONFIG_BOOTENV_CLEAR;
+    }
+    return CONFIG_BOOTENV_OFF;
 }
 
 static const char *res_to_key(config_res_t res)
@@ -417,7 +449,29 @@ static bool is_valid_pin(const char *pin)
     return pin[CONFIG_PIN_LEN] == '\0';
 }
 
+static void normalize_save_file_path(const char *in, char *out, size_t out_size)
+{
+    if (!out || out_size == 0) {
+        return;
+    }
+    if (!in || in[0] == '\0' || strcasecmp(in, "auto") == 0 || strcasecmp(in, "none") == 0) {
+        out[0] = '\0';
+        return;
+    }
+    romfs_mgr_build_api_path(in, out, out_size);
+}
+
+static bool rom_opt_is_default(int8_t save_type, config_tv_mode_t tv_mode,
+                               const char *save_file, config_bootenv_mode_t bootenv_mode)
+{
+    return save_type == CONFIG_ROM_SAVE_AUTO &&
+           tv_mode == CONFIG_TV_AUTO &&
+           (!save_file || save_file[0] == '\0') &&
+           bootenv_mode == CONFIG_BOOTENV_OFF;
+}
+
 static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_tv_mode_t tv_mode,
+                                    const char *save_file, config_bootenv_mode_t bootenv_mode,
                                     bool mark_dirty)
 {
     if (!path || path[0] == '\0') {
@@ -427,6 +481,9 @@ static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_t
     char norm[CONFIG_PATH_MAX];
     romfs_mgr_build_api_path(path, norm, sizeof(norm));
 
+    char save_norm[CONFIG_PATH_MAX];
+    normalize_save_file_path(save_file, save_norm, sizeof(save_norm));
+
     int found = -1;
     for (int i = 0; i < rom_opt_count; i++) {
         if (strcmp(rom_opts[i].path, norm) == 0) {
@@ -435,7 +492,7 @@ static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_t
         }
     }
 
-    if (save_type == CONFIG_ROM_SAVE_AUTO && tv_mode == CONFIG_TV_AUTO) {
+    if (rom_opt_is_default(save_type, tv_mode, save_norm, bootenv_mode)) {
         if (found >= 0) {
             for (int i = found; i + 1 < rom_opt_count; i++) {
                 rom_opts[i] = rom_opts[i + 1];
@@ -449,9 +506,14 @@ static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_t
     }
 
     if (found >= 0) {
-        if (rom_opts[found].save_type != save_type || rom_opts[found].tv_mode != (uint8_t)tv_mode) {
+        if (rom_opts[found].save_type != save_type ||
+                rom_opts[found].tv_mode != (uint8_t)tv_mode ||
+                rom_opts[found].bootenv_mode != (uint8_t)bootenv_mode ||
+                strcmp(rom_opts[found].save_file, save_norm) != 0) {
             rom_opts[found].save_type = save_type;
             rom_opts[found].tv_mode = (uint8_t)tv_mode;
+            rom_opts[found].bootenv_mode = (uint8_t)bootenv_mode;
+            romfs_mgr_safe_copy(rom_opts[found].save_file, sizeof(rom_opts[found].save_file), save_norm);
             if (mark_dirty) {
                 cfg_dirty = true;
             }
@@ -463,9 +525,13 @@ static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_t
         return;
     }
 
+    memset(&rom_opts[rom_opt_count], 0, sizeof(rom_opts[rom_opt_count]));
     romfs_mgr_safe_copy(rom_opts[rom_opt_count].path, sizeof(rom_opts[rom_opt_count].path), norm);
     rom_opts[rom_opt_count].save_type = save_type;
     rom_opts[rom_opt_count].tv_mode = (uint8_t)tv_mode;
+    rom_opts[rom_opt_count].bootenv_mode = (uint8_t)bootenv_mode;
+    romfs_mgr_safe_copy(rom_opts[rom_opt_count].save_file,
+                        sizeof(rom_opts[rom_opt_count].save_file), save_norm);
     rom_opt_count++;
     if (mark_dirty) {
         cfg_dirty = true;
@@ -474,20 +540,29 @@ static void upsert_rom_opt_internal(const char *path, int8_t save_type, config_t
 
 static void parse_rom_opt_val(char *val)
 {
-    char *sep2 = strrchr(val, '|');
-    if (!sep2) {
-        return;
-    }
-    *sep2 = '\0';
-    char *sep1 = strrchr(val, '|');
-    if (!sep1) {
-        return;
-    }
-    *sep1 = '\0';
+    char *fields[5] = { NULL, NULL, NULL, NULL, NULL };
+    int nfields = 0;
 
-    char *path_str = trim_whitespace(val);
-    char *save_str = trim_whitespace(sep1 + 1);
-    char *tv_str = trim_whitespace(sep2 + 1);
+    char *p = val;
+    while (nfields < 5) {
+        fields[nfields++] = p;
+        char *bar = strchr(p, '|');
+        if (!bar) {
+            break;
+        }
+        *bar = '\0';
+        p = bar + 1;
+    }
+
+    if (nfields < 3) {
+        return;
+    }
+
+    char *path_str = trim_whitespace(fields[0]);
+    char *save_str = trim_whitespace(fields[1]);
+    char *tv_str = trim_whitespace(fields[2]);
+    char *save_file_str = (nfields >= 4) ? trim_whitespace(fields[3]) : "";
+    char *bootenv_str = (nfields >= 5) ? trim_whitespace(fields[4]) : "off";
 
     if (path_str[0] == '\0') {
         return;
@@ -502,7 +577,8 @@ static void parse_rom_opt_val(char *val)
     }
 
     config_tv_mode_t tv_mode = config_tv_mode_from_key(tv_str);
-    upsert_rom_opt_internal(path_str, save_code, tv_mode, false);
+    config_bootenv_mode_t bootenv_mode = config_bootenv_mode_from_key(bootenv_str);
+    upsert_rom_opt_internal(path_str, save_code, tv_mode, save_file_str, bootenv_mode, false);
 }
 
 static void parse_config_line(char *line)
@@ -592,15 +668,15 @@ bool config_load(void)
     }
 
     uint32_t size = file.entry.size;
-    if (size >= sizeof(cfg_io_buffer)) {
-        size = sizeof(cfg_io_buffer) - 1;
+    if (size >= sizeof(cfg_save_buffer)) {
+        size = sizeof(cfg_save_buffer) - 1;
     }
 
-    uint32_t read_bytes = romfs_read_file(cfg_io_buffer, size, &file);
+    uint32_t read_bytes = romfs_read_file(cfg_save_buffer, size, &file);
     romfs_close_file(&file);
-    cfg_io_buffer[read_bytes] = '\0';
+    cfg_save_buffer[read_bytes] = '\0';
 
-    char *cursor = (char *)cfg_io_buffer;
+    char *cursor = cfg_save_buffer;
     while (*cursor) {
         char *eol = cursor;
         while (*eol && *eol != '\n' && *eol != '\r') {
@@ -676,11 +752,22 @@ bool config_save(void)
     }
 
     for (int i = 0; i < rom_opt_count; i++) {
-        int n = snprintf(cfg_save_buffer + len, sizeof(cfg_save_buffer) - (size_t)len,
+        int n;
+        if (rom_opts[i].save_file[0] == '\0' && rom_opts[i].bootenv_mode == CONFIG_BOOTENV_OFF) {
+            n = snprintf(cfg_save_buffer + len, sizeof(cfg_save_buffer) - (size_t)len,
                          "rom_opt=%s|%s|%s\n",
                          rom_opts[i].path,
                          config_save_code_key(rom_opts[i].save_type),
                          config_tv_mode_key((config_tv_mode_t)rom_opts[i].tv_mode));
+        } else {
+            n = snprintf(cfg_save_buffer + len, sizeof(cfg_save_buffer) - (size_t)len,
+                         "rom_opt=%s|%s|%s|%s|%s\n",
+                         rom_opts[i].path,
+                         config_save_code_key(rom_opts[i].save_type),
+                         config_tv_mode_key((config_tv_mode_t)rom_opts[i].tv_mode),
+                         rom_opts[i].save_file,
+                         config_bootenv_mode_key((config_bootenv_mode_t)rom_opts[i].bootenv_mode));
+        }
         if (n <= 0 || (size_t)(len + n) >= sizeof(cfg_save_buffer)) {
             syslog(LOG_ERR, "config: rom_opt buffer full at entry %d", i);
             break;
@@ -882,6 +969,7 @@ bool config_get_rom_opt(const char *path, rom_opt_t *out)
         memset(out, 0, sizeof(*out));
         out->save_type = CONFIG_ROM_SAVE_AUTO;
         out->tv_mode = CONFIG_TV_AUTO;
+        out->bootenv_mode = CONFIG_BOOTENV_OFF;
     }
     if (!path || path[0] == '\0') {
         return false;
@@ -901,7 +989,8 @@ bool config_get_rom_opt(const char *path, rom_opt_t *out)
     return false;
 }
 
-bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode)
+bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode,
+                        const char *save_file, config_bootenv_mode_t bootenv_mode)
 {
     if (!path || path[0] == '\0') {
         return false;
@@ -910,13 +999,16 @@ bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_
     char norm[CONFIG_PATH_MAX];
     romfs_mgr_build_api_path(path, norm, sizeof(norm));
 
+    char save_norm[CONFIG_PATH_MAX];
+    normalize_save_file_path(save_file, save_norm, sizeof(save_norm));
+
     bool exists = config_get_rom_opt(norm, NULL);
-    if (!exists && (save_type != CONFIG_ROM_SAVE_AUTO || tv_mode != CONFIG_TV_AUTO) &&
+    if (!exists && !rom_opt_is_default(save_type, tv_mode, save_norm, bootenv_mode) &&
             rom_opt_count >= CONFIG_ROM_OPTS_MAX) {
         return false;
     }
 
-    upsert_rom_opt_internal(norm, save_type, tv_mode, true);
+    upsert_rom_opt_internal(norm, save_type, tv_mode, save_norm, bootenv_mode, true);
     return true;
 }
 
@@ -1015,6 +1107,10 @@ void config_rename_path_prefix(const char *old_path, const char *new_path)
             rewrite_path_prefix(rom_opts[i].path, sizeof(rom_opts[i].path), old_norm, new_norm);
             cfg_dirty = true;
         }
+        if (path_matches_prefix(rom_opts[i].save_file, old_norm)) {
+            rewrite_path_prefix(rom_opts[i].save_file, sizeof(rom_opts[i].save_file), old_norm, new_norm);
+            cfg_dirty = true;
+        }
     }
 }
 
@@ -1042,7 +1138,18 @@ void config_remove_path_prefix(const char *path, bool *bg_affected_out)
         }
     }
     for (int i = 0; i < rom_opt_count; ) {
-        if (path_matches_prefix(rom_opts[i].path, norm)) {
+        bool remove_entry = path_matches_prefix(rom_opts[i].path, norm);
+        if (!remove_entry && path_matches_prefix(rom_opts[i].save_file, norm)) {
+            rom_opts[i].save_file[0] = '\0';
+            cfg_dirty = true;
+            if (rom_opt_is_default(rom_opts[i].save_type,
+                                   (config_tv_mode_t)rom_opts[i].tv_mode,
+                                   rom_opts[i].save_file,
+                                   (config_bootenv_mode_t)rom_opts[i].bootenv_mode)) {
+                remove_entry = true;
+            }
+        }
+        if (remove_entry) {
             for (int j = i; j + 1 < rom_opt_count; j++) {
                 rom_opts[j] = rom_opts[j + 1];
             }

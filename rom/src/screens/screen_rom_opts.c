@@ -8,11 +8,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/bootenv.h"
 #include "core/cheats.h"
 #include "core/config.h"
 #include "core/rom_db.h"
 #include "core/rom_loader.h"
 #include "core/romfs_mgr.h"
+#include "screens/screen_bootenv.h"
 #include "screens/screen_cheats.h"
 #include "screens/screen_rom_opts.h"
 #include "ui/ui_core.h"
@@ -21,10 +23,12 @@
 #include "ui/ui_theme.h"
 #include "ui/ui_window.h"
 
-#define ROM_OPTS_ROW_H 16
+#define ROM_OPTS_ROW_H 15
 
 enum {
     ROPT_SAVE_TYPE = 0,
+    ROPT_SAVE_FILE,
+    ROPT_BOOTENV,
     ROPT_TV_MODE,
     ROPT_CHEATS,
     ROPT_RESET,
@@ -52,11 +56,32 @@ typedef struct {
     bool inspected;
     int save_idx;
     config_tv_mode_t tv_mode;
+    char save_file[CONFIG_PATH_MAX];
+    config_bootenv_mode_t bootenv_mode;
+    int bootenv_vars;
     int cheat_total;
     int cheat_enabled;
 } rom_opts_state_t;
 
 static cheat_list_t g_rom_opts_cheats;
+
+static void refresh_bootenv_summary(rom_opts_state_t *st)
+{
+    char env_path[ROMFS_MGR_PATH_MAX];
+    bootenv_default_env_path(st->rom_path, env_path, sizeof(env_path));
+    static bootenv_list_t tmp_env;
+    bool exists = false;
+    bootenv_load_env_file(env_path, &tmp_env, &exists);
+    st->bootenv_vars = tmp_env.count;
+}
+
+static bool rom_opts_all_default(const rom_opts_state_t *st)
+{
+    return st->save_idx == 0 &&
+           st->tv_mode == CONFIG_TV_AUTO &&
+           st->save_file[0] == '\0' &&
+           st->bootenv_mode == CONFIG_BOOTENV_OFF;
+}
 
 static void refresh_cheat_summary(rom_opts_state_t *st)
 {
@@ -110,6 +135,29 @@ static void rom_opts_row_cb(int index, char *left_buf, size_t left_size,
         }
         break;
     }
+    case ROPT_SAVE_FILE:
+        romfs_mgr_safe_copy(left_buf, left_size, "Save File");
+        if (st->save_file[0] != '\0') {
+            snprintf(right_buf, right_size, "%s >", romfs_mgr_basename(st->save_file));
+            *fg_color = UI_COL_TEXT_ACCENT;
+        } else {
+            romfs_mgr_safe_copy(right_buf, right_size, "Auto >");
+            *fg_color = UI_COL_TEXT_DIM;
+        }
+        break;
+    case ROPT_BOOTENV:
+        romfs_mgr_safe_copy(left_buf, left_size, "IP64 Boot Env");
+        if (st->bootenv_mode == CONFIG_BOOTENV_OVERRIDE) {
+            snprintf(right_buf, right_size, "Env (%d) >", st->bootenv_vars);
+            *fg_color = UI_COL_TEXT_OK;
+        } else if (st->bootenv_mode == CONFIG_BOOTENV_CLEAR) {
+            romfs_mgr_safe_copy(right_buf, right_size, "Clear >");
+            *fg_color = UI_COL_TEXT_ACCENT;
+        } else {
+            romfs_mgr_safe_copy(right_buf, right_size, "Off (.sra) >");
+            *fg_color = UI_COL_TEXT_DIM;
+        }
+        break;
     case ROPT_TV_MODE:
         romfs_mgr_safe_copy(left_buf, left_size, "TV Mode");
         snprintf(right_buf, right_size, "< %s >", config_tv_mode_label(st->tv_mode));
@@ -130,7 +178,7 @@ static void rom_opts_row_cb(int index, char *left_buf, size_t left_size,
     case ROPT_RESET:
         romfs_mgr_safe_copy(left_buf, left_size, "Reset to Auto");
         romfs_mgr_safe_copy(right_buf, right_size, "Default");
-        if (st->save_idx == 0 && st->tv_mode == CONFIG_TV_AUTO) {
+        if (rom_opts_all_default(st)) {
             *fg_color = UI_COL_TEXT_DIM;
         }
         break;
@@ -201,6 +249,16 @@ static void format_hint(int selected, const rom_opts_state_t *st, char *buf, siz
                      config_save_type_label(config_get()->default_save_idx));
         }
         break;
+    case ROPT_SAVE_FILE:
+        if (st->save_file[0] != '\0') {
+            snprintf(buf, size, "Assigned: %s", st->save_file);
+        } else {
+            snprintf(buf, size, "Assign a specific .sra/.fla/.eep save file");
+        }
+        break;
+    case ROPT_BOOTENV:
+        snprintf(buf, size, "Edit IP64/IRIX boot vars (L/R: mode, A: editor)");
+        break;
     case ROPT_TV_MODE:
         snprintf(buf, size, "Auto: console (%s); force osTvType", console_tv_name());
         break;
@@ -219,14 +277,19 @@ static void format_hint(int selected, const rom_opts_state_t *st, char *buf, siz
     }
 }
 
-static bool commit_rom_opts(const rom_opts_state_t *st, int orig_save_idx, config_tv_mode_t orig_tv)
+static bool commit_rom_opts(const rom_opts_state_t *st, int orig_save_idx, config_tv_mode_t orig_tv,
+                            const char *orig_save_file, config_bootenv_mode_t orig_bootenv)
 {
-    if (st->save_idx == orig_save_idx && st->tv_mode == orig_tv) {
+    if (st->save_idx == orig_save_idx &&
+            st->tv_mode == orig_tv &&
+            st->bootenv_mode == orig_bootenv &&
+            strcmp(st->save_file, orig_save_file) == 0) {
         return true;
     }
 
     int8_t new_save = save_choices[st->save_idx];
-    if (!config_set_rom_opt(st->rom_path, new_save, st->tv_mode)) {
+    if (!config_set_rom_opt(st->rom_path, new_save, st->tv_mode,
+                            st->save_file, st->bootenv_mode)) {
         ui_msgbox_error("ROM Options", "Too many ROM overrides!", "Max 32 custom ROMs");
         return false;
     }
@@ -256,10 +319,16 @@ bool screen_rom_opts_open(const char *rom_path)
     st.inspected = rom_loader_inspect(rom_path, &st.rom_info);
     st.save_idx = save_code_to_choice_idx(cur.save_type);
     st.tv_mode = (config_tv_mode_t)cur.tv_mode;
+    romfs_mgr_safe_copy(st.save_file, sizeof(st.save_file), cur.save_file);
+    st.bootenv_mode = (config_bootenv_mode_t)cur.bootenv_mode;
     refresh_cheat_summary(&st);
+    refresh_bootenv_summary(&st);
 
     int orig_save_idx = st.save_idx;
     config_tv_mode_t orig_tv = st.tv_mode;
+    char orig_save_file[CONFIG_PATH_MAX];
+    romfs_mgr_safe_copy(orig_save_file, sizeof(orig_save_file), st.save_file);
+    config_bootenv_mode_t orig_bootenv = st.bootenv_mode;
     bool prev_mod = false;
     bool save_on_exit = true;
     bool launch_after = false;
@@ -274,9 +343,9 @@ bool screen_rom_opts_open(const char *rom_path)
 
     ui_window_t win = {
         .x = 16,
-        .y = 24,
+        .y = 14,
         .w = 288,
-        .h = 192,
+        .h = 212,
         .title = "ROM Options",
         .title_right = NULL,
         .footer = NULL,
@@ -353,6 +422,14 @@ bool screen_rom_opts_open(const char *rom_path)
                 st.save_idx = (st.save_idx + dir + SAVE_CHOICE_COUNT) % SAVE_CHOICE_COUNT;
                 ui_dirty_add(cx, cy + ROPT_SAVE_TYPE * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
                 ui_dirty_add(cx, cy + ROPT_RESET * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
+            } else if (list.selected == ROPT_BOOTENV) {
+                st.bootenv_mode = (config_bootenv_mode_t)(((int)st.bootenv_mode + dir + 3) % 3);
+                if (st.bootenv_mode != CONFIG_BOOTENV_OFF && st.save_idx == 0) {
+                    st.save_idx = save_code_to_choice_idx(ROM_SAVE_SRAM_1M);
+                    ui_dirty_add(cx, cy + ROPT_SAVE_TYPE * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
+                }
+                ui_dirty_add(cx, cy + ROPT_BOOTENV * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
+                ui_dirty_add(cx, cy + ROPT_RESET * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
             } else if (list.selected == ROPT_TV_MODE) {
                 int cnt = config_tv_mode_count();
                 st.tv_mode = (config_tv_mode_t)(((int)st.tv_mode + dir + cnt) % cnt);
@@ -366,6 +443,25 @@ bool screen_rom_opts_open(const char *rom_path)
                 st.save_idx = (st.save_idx + 1) % SAVE_CHOICE_COUNT;
                 ui_dirty_add(cx, cy + ROPT_SAVE_TYPE * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
                 ui_dirty_add(cx, cy + ROPT_RESET * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
+            } else if (list.selected == ROPT_SAVE_FILE) {
+                char picked_save[CONFIG_PATH_MAX];
+                if (screen_save_picker_open(st.save_file, picked_save, sizeof(picked_save))) {
+                    romfs_mgr_safe_copy(st.save_file, sizeof(st.save_file), picked_save);
+                    if (st.save_file[0] != '\0' && st.save_idx == 0) {
+                        int inferred = rom_loader_infer_save_type_from_file(st.save_file);
+                        if (inferred != ROM_SAVE_NONE) {
+                            st.save_idx = save_code_to_choice_idx((int8_t)inferred);
+                        }
+                    }
+                }
+                ui_dirty_all();
+            } else if (list.selected == ROPT_BOOTENV) {
+                screen_bootenv_open_rom(st.rom_path, st.save_file, &st.bootenv_mode);
+                refresh_bootenv_summary(&st);
+                if (st.bootenv_mode != CONFIG_BOOTENV_OFF && st.save_idx == 0) {
+                    st.save_idx = save_code_to_choice_idx(ROM_SAVE_SRAM_1M);
+                }
+                ui_dirty_all();
             } else if (list.selected == ROPT_TV_MODE) {
                 int cnt = config_tv_mode_count();
                 st.tv_mode = (config_tv_mode_t)(((int)st.tv_mode + 1) % cnt);
@@ -373,9 +469,12 @@ bool screen_rom_opts_open(const char *rom_path)
                 ui_dirty_add(cx, cy + ROPT_RESET * ROM_OPTS_ROW_H, cw, ROM_OPTS_ROW_H);
             } else if (list.selected == ROPT_CHEATS) {
                 if (screen_cheats_open(st.rom_path, &g_rom_opts_cheats)) {
-                    if (commit_rom_opts(&st, orig_save_idx, orig_tv)) {
+                    if (commit_rom_opts(&st, orig_save_idx, orig_tv,
+                                        orig_save_file, orig_bootenv)) {
                         orig_save_idx = st.save_idx;
                         orig_tv = st.tv_mode;
+                        romfs_mgr_safe_copy(orig_save_file, sizeof(orig_save_file), st.save_file);
+                        orig_bootenv = st.bootenv_mode;
                         ui_msgbox_status_show("Loading ROM", romfs_mgr_basename(st.rom_path));
                         const char *err = rom_loader_launch_with_cheats(
                                               st.rom_path, &g_rom_opts_cheats,
@@ -390,7 +489,10 @@ bool screen_rom_opts_open(const char *rom_path)
             } else if (list.selected == ROPT_RESET) {
                 st.save_idx = 0;
                 st.tv_mode = CONFIG_TV_AUTO;
+                st.save_file[0] = '\0';
+                st.bootenv_mode = CONFIG_BOOTENV_OFF;
                 ui_dirty_add(cx, cy, cw, ROPT_COUNT * ROM_OPTS_ROW_H);
+                ui_dirty_add(cx, hint_y - 1, cw, 11);
             } else if (list.selected == ROPT_LAUNCH) {
                 save_on_exit = true;
                 launch_after = true;
@@ -398,7 +500,10 @@ bool screen_rom_opts_open(const char *rom_path)
             }
         }
 
-        bool cur_mod = (st.save_idx != orig_save_idx) || (st.tv_mode != orig_tv);
+        bool cur_mod = (st.save_idx != orig_save_idx) ||
+                       (st.tv_mode != orig_tv) ||
+                       (st.bootenv_mode != orig_bootenv) ||
+                       (strcmp(st.save_file, orig_save_file) != 0);
         win.title_right = cur_mod ? "*Modified" : NULL;
         if (cur_mod != prev_mod) {
             prev_mod = cur_mod;
@@ -434,7 +539,7 @@ bool screen_rom_opts_open(const char *rom_path)
     }
 
     if (save_on_exit) {
-        if (!commit_rom_opts(&st, orig_save_idx, orig_tv)) {
+        if (!commit_rom_opts(&st, orig_save_idx, orig_tv, orig_save_file, orig_bootenv)) {
             launch_after = false;
         }
     }

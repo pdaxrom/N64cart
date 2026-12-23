@@ -36,10 +36,18 @@ typedef enum {
     CONFIG_TV_MPAL = 3,
 } config_tv_mode_t;
 
+typedef enum {
+    CONFIG_BOOTENV_OFF = 0,
+    CONFIG_BOOTENV_OVERRIDE = 1,
+    CONFIG_BOOTENV_CLEAR = 2,
+} config_bootenv_mode_t;
+
 typedef struct {
     char path[CONFIG_PATH_MAX];
-    int8_t save_type;    /* CONFIG_ROM_SAVE_AUTO (-1) or ROM_SAVE_* (0..6) */
-    uint8_t tv_mode;     /* config_tv_mode_t */
+    int8_t save_type;      /* CONFIG_ROM_SAVE_AUTO (-1) or ROM_SAVE_* (0..6) */
+    uint8_t tv_mode;       /* config_tv_mode_t */
+    uint8_t bootenv_mode;  /* config_bootenv_mode_t */
+    char save_file[CONFIG_PATH_MAX]; /* empty = auto-derived save path */
 } rom_opt_t;
 
 typedef enum {
@@ -84,6 +92,10 @@ const char *config_tv_mode_label(config_tv_mode_t mode);
 const char *config_tv_mode_key(config_tv_mode_t mode);
 config_tv_mode_t config_tv_mode_from_key(const char *key);
 
+const char *config_bootenv_mode_label(config_bootenv_mode_t mode);
+const char *config_bootenv_mode_key(config_bootenv_mode_t mode);
+config_bootenv_mode_t config_bootenv_mode_from_key(const char *key);
+
 const char *config_res_label(config_res_t res, bool has_expansion);
 bool config_effective_hires(void);
 
@@ -120,7 +132,8 @@ void config_set_settings_pin(const char *pin);
 bool config_has_settings_pin(void);
 
 bool config_get_rom_opt(const char *path, rom_opt_t *out);
-bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode);
+bool config_set_rom_opt(const char *path, int8_t save_type, config_tv_mode_t tv_mode,
+                        const char *save_file, config_bootenv_mode_t bootenv_mode);
 void config_rename_rom_opt(const char *old_path, const char *new_path);
 void config_remove_rom_opt(const char *path);
 void config_rename_path_prefix(const char *old_path, const char *new_path);

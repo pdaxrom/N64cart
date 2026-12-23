@@ -29,6 +29,8 @@ typedef struct {
 
 typedef void (*rom_loader_status_cb_t)(const char *message, void *user_data);
 
+uint8_t *rom_loader_save_buffer(void);
+int rom_loader_infer_save_type_from_file(const char *path);
 void rom_loader_flush_warm_save(rom_loader_status_cb_t on_status, void *user_data);
 bool rom_loader_consume_skip_autoboot(void);
 bool rom_loader_can_launch(const char *path);

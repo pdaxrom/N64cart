@@ -16,6 +16,7 @@
 #include "md5.h"
 #include "n64cart.h"
 #include "syslog.h"
+#include "core/bootenv.h"
 #include "core/cheats.h"
 #include "core/config.h"
 #include "core/rom_db.h"
@@ -23,7 +24,8 @@
 #include "core/rom_loader.h"
 #include "core/usb_mgr.h"
 
-#define N64CART_RMRAM_FLAGS_OFF       128
+#define ROM_LOADER_SAVE_NAME_MAX      128
+#define N64CART_RMRAM_FLAGS_OFF       160
 #define N64CART_SKIP_AUTOBOOT_MAGIC   0x4E4F4142 /* "NOAB" */
 
 static uint8_t __attribute__((aligned(16))) save_data[131072];
@@ -31,6 +33,52 @@ static uint16_t rom_lookup[ROMFS_FLASH_SECTOR * 4];
 static cheat_list_t auto_cheats;
 static uint32_t gs_boot_codes[65 * 2];
 static uint32_t gs_ingame_codes[(CHEATS_MAX_LINES + 1) * 2];
+
+uint8_t *rom_loader_save_buffer(void)
+{
+    return save_data;
+}
+
+int rom_loader_infer_save_type_from_file(const char *path)
+{
+    if (!path || path[0] == '\0') {
+        return ROM_SAVE_NONE;
+    }
+
+    romfs_file file;
+    char api_path[ROMFS_MGR_PATH_MAX];
+    romfs_mgr_build_api_path(path, api_path, sizeof(api_path));
+    if (romfs_open_path(api_path, &file, NULL) != ROMFS_NOERR) {
+        return ROM_SAVE_NONE;
+    }
+    uint32_t sz = file.entry.size;
+    romfs_close_file(&file);
+
+    const char *base = romfs_mgr_basename(api_path);
+    if (romfs_mgr_has_ext(base, "SRA")) {
+        if (sz == 32768) {
+            return ROM_SAVE_SRAM_256K;
+        }
+        if (sz == 98304) {
+            return ROM_SAVE_SRAM_768K;
+        }
+        if (sz == 131072) {
+            return ROM_SAVE_SRAM_1M;
+        }
+    } else if (romfs_mgr_has_ext(base, "FLA")) {
+        if (sz == 131072) {
+            return ROM_SAVE_FLASH_1M;
+        }
+    } else if (romfs_mgr_has_ext(base, "EEP")) {
+        if (sz == 512) {
+            return ROM_SAVE_EEPROM_4K;
+        }
+        if (sz == 2048) {
+            return ROM_SAVE_EEPROM_16K;
+        }
+    }
+    return ROM_SAVE_NONE;
+}
 
 static void calc_md5(uint8_t *buf, size_t size, uint8_t md5_out[16])
 {
@@ -243,7 +291,7 @@ static void swap_save_buffer(int save_size)
 
 void rom_loader_flush_warm_save(rom_loader_status_cb_t on_status, void *user_data)
 {
-    char save_name[64] = { 0 };
+    char save_name[ROM_LOADER_SAVE_NAME_MAX] = { 0 };
     uint32_t save_addr = 0;
     int save_size = 0;
     uint8_t md5_old[16] = { 0 };
@@ -383,11 +431,13 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
     romfs_close_file(&file);
 
     static const char *saves_dir = "/saves/";
-    char save_name[64];
+    char save_name[ROM_LOADER_SAVE_NAME_MAX] = { 0 };
     int cic_id = 2;
     int save_type = ROM_SAVE_NONE;
     int rom_detected = 0;
     bool adv = false;
+    bool custom_save_file = false;
+    config_bootenv_mode_t bootenv_mode = CONFIG_BOOTENV_OFF;
 
     rom_opt_t rom_opt;
     bool has_rom_opt = config_get_rom_opt(addon_path ? addon_path : api_path, &rom_opt);
@@ -456,14 +506,41 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
             syslog(LOG_INFO, "Per-ROM save override for %s: %d (%s)",
                    api_path, save_type, config_save_code_label(save_type));
         }
+
+        if (has_rom_opt) {
+            bootenv_mode = (config_bootenv_mode_t)rom_opt.bootenv_mode;
+            if (rom_opt.save_file[0] != '\0') {
+                memset(save_name, 0, sizeof(save_name));
+                romfs_mgr_safe_copy(save_name, sizeof(save_name), rom_opt.save_file);
+                custom_save_file = true;
+                if (rom_opt.save_type == CONFIG_ROM_SAVE_AUTO) {
+                    int inferred = rom_loader_infer_save_type_from_file(rom_opt.save_file);
+                    if (inferred != ROM_SAVE_NONE) {
+                        save_type = inferred;
+                        rom_detected = 1;
+                        adv = false;
+                    }
+                }
+                syslog(LOG_INFO, "Per-ROM save file for %s: %s", api_path, save_name);
+            }
+            if (bootenv_mode != CONFIG_BOOTENV_OFF &&
+                    rom_opt.save_type == CONFIG_ROM_SAVE_AUTO &&
+                    (!rom_detected || save_type == ROM_SAVE_NONE)) {
+                save_type = ROM_SAVE_SRAM_1M;
+                rom_detected = 1;
+                adv = false;
+            }
+        }
     }
 
     int default_save = config_save_type_code(config_get()->default_save_idx);
 
     if ((!rom_detected || (adv && save_type == ROM_SAVE_NONE)) && default_save != ROM_SAVE_NONE) {
-        memset(save_name, 0, sizeof(save_name));
-        snprintf(save_name, sizeof(save_name), "%s", saves_dir);
-        append_filename_stem(save_name, sizeof(save_name) - 4, rom_name);
+        if (!custom_save_file) {
+            memset(save_name, 0, sizeof(save_name));
+            snprintf(save_name, sizeof(save_name), "%s", saves_dir);
+            append_filename_stem(save_name, sizeof(save_name) - 4, rom_name);
+        }
         save_type = default_save;
         rom_detected = 1;
     }
@@ -517,36 +594,48 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
 
         switch (save_type) {
         case 1:
-            strcat(save_name, ".sra");
+            if (!custom_save_file) {
+                strcat(save_name, ".sra");
+            }
             save_file_size = 32768;
             pi_addr = N64CART_SRAM;
             erase_byte = 0;
             break;
         case 2:
-            strcat(save_name, ".sra");
+            if (!custom_save_file) {
+                strcat(save_name, ".sra");
+            }
             save_file_size = 131072;
             pi_addr = N64CART_SRAM;
             erase_byte = 0;
             break;
         case 3:
-            strcat(save_name, ".eep");
+            if (!custom_save_file) {
+                strcat(save_name, ".eep");
+            }
             save_file_size = 512;
             n64cart_eeprom_16kbit(false);
             pi_addr = N64CART_EEPROM;
             break;
         case 4:
-            strcat(save_name, ".eep");
+            if (!custom_save_file) {
+                strcat(save_name, ".eep");
+            }
             save_file_size = 2048;
             n64cart_eeprom_16kbit(true);
             pi_addr = N64CART_EEPROM;
             break;
         case 5:
-            strcat(save_name, ".fla");
+            if (!custom_save_file) {
+                strcat(save_name, ".fla");
+            }
             save_file_size = 131072;
             pi_addr = N64CART_SRAM;
             break;
         case 6:
-            strcat(save_name, ".sra");
+            if (!custom_save_file) {
+                strcat(save_name, ".sra");
+            }
             save_file_size = 98304;
             pi_addr = N64CART_SRAM;
             erase_byte = 0;
@@ -556,6 +645,13 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
             save_file_size = 0;
             pi_addr = 0;
             break;
+        }
+
+        if (bootenv_mode != CONFIG_BOOTENV_OFF &&
+                (save_type != ROM_SAVE_SRAM_1M || save_file_size != BOOTENV_SRAM_SIZE)) {
+            syslog(LOG_ERR, "bootenv: requires SRAM 1Mbit (current save_type=%d size=%d)",
+                   save_type, save_file_size);
+            return "IP64 BootEnv requires SRAM 1Mbit!";
         }
 
         n64cart_sram_unlock();
@@ -618,6 +714,29 @@ static const char *run_rom_internal(const char *path, const char *addon_path, in
                 }
                 syslog(LOG_INFO, "No save dump, init save RAM with 0x%02X", erase_byte);
                 memset(save_data, erase_byte, sizeof(save_data));
+            }
+
+            if (bootenv_mode == CONFIG_BOOTENV_CLEAR) {
+                memset(save_data, 0, BOOTENV_BYTES);
+                syslog(LOG_INFO, "bootenv: cleared header bytes 0..511 in SRAM");
+            } else if (bootenv_mode == CONFIG_BOOTENV_OVERRIDE) {
+                char env_path[ROMFS_MGR_PATH_MAX];
+                bootenv_default_env_path(api_path, env_path, sizeof(env_path));
+                static bootenv_list_t env_list;
+                bool env_exists = false;
+                bootenv_load_env_file(env_path, &env_list, &env_exists);
+                uint32_t plen = 0;
+                uint32_t crc = 0;
+                if (!bootenv_encode_block(&env_list, save_data, &plen, &crc)) {
+                    syslog(LOG_ERR, "bootenv: failed to encode %s", env_path);
+                    n64cart_sram_unlock();
+                    io_write(N64CART_RMRAM, 0);
+                    io_write(N64CART_RMRAM + 4, 0);
+                    n64cart_sram_lock();
+                    return "Failed to encode IP64 BootEnv!";
+                }
+                syslog(LOG_INFO, "bootenv: injected %d var(s) from %s (len=%lu crc=%08lX)",
+                       env_list.count, env_path, (unsigned long)plen, (unsigned long)crc);
             }
 
             uint8_t md5_actual[16] = { 0 };

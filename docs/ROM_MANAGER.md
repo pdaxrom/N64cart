@@ -125,10 +125,23 @@ All supported input devices are auto-detected across **Ports 1–4** and can be 
 Open the context menu (`Start` / `C-Down` / `Right Click`) on any N64 ROM and choose **ROM Options...** to configure per-ROM overrides stored in `/n64cart.cfg` (up to 32 ROMs):
 
 - **Save Type:** `Auto`, `None`, `SRAM 256K`, `SRAM 768K`, `SRAM 1M`, `FlashRAM 1M`, `EEPROM 4K`, `EEPROM 16K`
+- **Save File:** `Auto` (default derived save path) or assign a specific `.sra`/`.fla`/`.eep` file from `/saves/` or any folder (including `+ New 128KB .sra...` to create a blank 128 KiB SRAM file). Picking a save file with `Save Type: Auto` automatically selects the matching save type by file size.
+- **IP64 Boot Env:** configure IRIX/IP64 boot environment variables (`IP64ENV1` in SRAM bytes `0..511`, requires `SRAM 1M`). Supports `Off (.sra)` (pass-through), `Override (.env)` (inject `/saves/<rom>.env` into SRAM in memory on every launch without modifying the `.sra`), and `Clear (0..511)` (zero bytes `0..511` at launch to suppress an existing header in a shared `.sra`).
 - **TV Mode:** `Auto`, `NTSC`, `PAL`, `M-PAL` (overrides `osTvType` passed to the game)
 - **GameShark Cheats:** displays active/total cheat count and opens the Cheats screen directly
 - **Reset to Auto:** clears custom overrides for this ROM
 - **Run ROM Now:** saves overrides and launches immediately
+
+---
+
+## IP64 / IRIX Boot Environment
+
+`n64cart-manager` supports the **N64cart boot environment v1 (`IP64ENV1`)** protocol for booting IP64/IRIX kernels using 1 Mbit SRAM (`131072` bytes at PI `0x08000000`, bytes `0..511` reserved for `IP64ENV1` and bytes `512..131071` preserved untouched):
+
+- **Shared or dedicated `.sra` assignment:** assign any 128 KiB `.sra` file (e.g. a shared `vardisk` image) to one or more kernel ROMs via **ROM Options -> Save File**.
+- **Per-ROM `.env` override:** open **ROM Options -> IP64 Boot Env** to edit variables stored in `/saves/<rom-name>.env` (plain `name=value` lines). On launch, the manager encodes the variables with big-endian length and CRC-32/ISO-HDLC into bytes `0..511` of SRAM in N64 memory byte order (after loading `.sra` and byte-swapping, before MD5 and PI SRAM writes). Because the kernel never writes SRAM, the `.sra` file on flash is never modified on Reset.
+- **Direct `.sra` header editing:** open the context menu on any 128 KiB `.sra` file in the browser (or choose **Edit Assigned .sra...** inside the BootEnv menu) to edit or clear bytes `0..511` directly inside the `.sra` file with proper 4-byte disk byte-swap (compatible with both N64cart and `ares`).
+- **Validation:** enforces printable ASCII `name=value` records, 496-byte payload limit (including `\0\0`), duplicate checks, and `kernname=/unix...` (max 99 characters).
 
 ---
 
@@ -280,7 +293,7 @@ settings_pin=
 | `screensaver_mode` | `signal_off`, `black` | `signal_off` disables VI sync; `black` blanks the frame while keeping sync (default: `signal_off`) |
 | `protect_files` | `0`, `1` | When `1`, disables file/folder writes, editing, deletion, and config changes (default: `0`) |
 | `settings_pin` | 4 digits or empty | Optional 4-digit PIN required to open Settings and cancel Autoboot (hides `/n64cart.cfg` on-console when set) |
-| `rom_opt` | `<path>\|<save>\|<tv>` | Optional per-ROM override lines (repeatable, up to 32 entries) for Save Type and TV Mode (`auto`, `ntsc`, `pal`, `mpal`) |
+| `rom_opt` | `<path>\|<save>\|<tv>[\|<save_file>\|<bootenv>]` | Optional per-ROM override lines (repeatable, up to 32 entries) for Save Type, TV Mode (`auto`, `ntsc`, `pal`, `mpal`), optional assigned save file path, and IP64 BootEnv mode (`off`, `env`, `clear`) |
 
 ---
 
