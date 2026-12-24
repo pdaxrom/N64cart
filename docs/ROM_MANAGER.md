@@ -11,6 +11,7 @@ For cartridge hardware setup, firmware flashing, and initial upload via `usb-rom
 - [Controls](#controls)
 - [File & Folder Manager](#file--folder-manager)
 - [Launching N64 ROMs & ROM Options](#launching-n64-roms--rom-options)
+- [IP64 / IRIX Boot Environment](#ip64--irix-boot-environment)
 - [GameShark Cheats](#gameshark-cheats)
 - [Emulators](#emulators)
 - [Controller Pak Manager](#controller-pak-manager)
@@ -26,7 +27,8 @@ For cartridge hardware setup, firmware flashing, and initial upload via `usb-rom
 
 - **Universal hardware detection:** automatically detects board revision, flash chip size (up to 128 MB), LED / WS2812 RGB LED, UART, RTC, and 4 MB vs 8 MB Expansion Pak (`320x240` or `640x480` UI).
 - **Full on-console file manager:** multi-select, Cut/Copy/Paste clipboard (instant O(1) metadata moves and streaming recursive copy with progress bar & conflict resolution), folder creation, renaming, batch/recursive delete, and detailed file/folder info.
-- **N64 ROM launcher:** built-in save-type database for 402 commercial N64 titles (with region/revision rules), automatic IPL3 CIC detection, ROM byte-order validation, per-ROM overrides (`Save Type` and `TV Mode`), and clean RCP/VI reset on warm reboot.
+- **N64 ROM launcher:** built-in save-type database for 402 commercial N64 titles (with region/revision rules), automatic IPL3 CIC detection, ROM byte-order validation, per-ROM overrides (`Save Type`, assigned `Save File`, `IP64 Boot Env`, and `TV Mode`), and clean RCP/VI reset on warm reboot.
+- **IP64 / IRIX boot environment:** full `IP64ENV1` variable editor (with CRC-32 validation and `kernname=/unix` preset), per-ROM `/saves/<rom>.env` in-memory overrides, direct 128 KiB `.sra` header editing, and custom `.sra` save file assignment for sharing or switching `vardisk` images across kernel ROMs.
 - **GameShark cheat engine:** built-in IPL3 boot patcher and runtime MIPS code engine supporting `.cht` files in `/cheats/`, default-enabled auto-run cheats, and an on-console cheat editor.
 - **8-bit / 16-bit emulator launching:** direct launch of NES, SNES, GB/GBC, and SMS/GG/SG-1000 ROMs via emulator cores in `/emuls/`.
 - **Controller Pak (`.mpk`) manager:** live detection on Ports 1–4, note viewer, backup to `/saves/*.mpk`, byte-verified restore, filesystem check/repair (`fsck`), and format.
@@ -231,7 +233,7 @@ Open **Controller Pak...** from the browser context menu (`Start`), or press `A`
 
 ## Text Viewer & Text Editor
 
-- **Plain Text Viewer:** opens common text/config/code files (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`, `.cht`) up to 16 KB, or any file via **View as Text** in the context menu.
+- **Plain Text Viewer:** opens common text/config/code files (`.txt`, `.cfg`, `.ini`, `.md`, `.log`, `.nfo`, `.json`, `.csv`, `.xml`, `.yml`, `.yaml`, `.c`, `.h`, `.sh`, `.lst`, `.cht`, `.env`) up to 16 KB, or any file via **View as Text** in the context menu.
 - **On-Console Text Editor:** available whenever a Randnet keyboard is connected via **New Text File** or **Open in Editor** in the context menu (and **Edit .cht File** from the Cheats screen). Supports files up to 64 KB, text selection (`Shift+Arrows`, `Ctrl+A`), clipboard (`Ctrl+C/X/V`), 64-step Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), mouse cursor positioning and scrolling, unsaved-changes prompt on exit, and automatic config reload when saving `/n64cart.cfg`.
 
 ---
