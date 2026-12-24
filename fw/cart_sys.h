@@ -19,7 +19,7 @@
 /*
  * Static RP2040 hardware resource map (no runtime allocators / claim tables):
  *
- *   Core 0     : boot init, CIC emulator, Core 0 IRQs (USBCTRL, IO_BANK0, UART0)
+ *   Core 0     : boot init, CIC emulator, Core 0 IRQs (USBCTRL, IO_BANK0, UART0, SIO_PROC0)
  *   Core 1     : dedicated N64 PI bus loop (no IRQs enabled)
  *   PIO0 SM0   : N64 PI bus interface
  *   DMA ch0    : WS2812 RGB LED PWM feeder

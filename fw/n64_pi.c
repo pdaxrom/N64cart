@@ -179,6 +179,86 @@ void n64_uart_irq_init(void)
 #endif
 }
 
+#if PI_USBCTRL
+static volatile bool usb_irq_want_armed = false;
+static volatile bool usb_irq_clear_pending = false;
+
+static inline void n64_usb_irq_notify_core0(void)
+{
+    if (sio_hw->fifo_st & SIO_FIFO_ST_RDY_BITS) {
+        sio_hw->fifo_wr = 1;
+    }
+}
+
+static void n64_usb_irq_apply_core0_locked(void)
+{
+    if (usb_irq_want_armed && (usb64_ctrl_reg & 0x0010) && !(usb64_ctrl_reg & 0x0001)) {
+        if (usb_irq_clear_pending) {
+            cart_irq_clear(USBCTRL_IRQ);
+            usb_irq_clear_pending = false;
+        }
+        nvic_hw->iser = 1u << USBCTRL_IRQ;
+    } else {
+        nvic_hw->icer = 1u << USBCTRL_IRQ;
+        cart_irq_clear(USBCTRL_IRQ);
+        usb_irq_clear_pending = false;
+    }
+}
+
+void isr_sio_proc0(void)
+{
+    while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) {
+        (void)sio_hw->fifo_rd;
+    }
+    sio_hw->fifo_st = SIO_FIFO_ST_ROE_BITS | SIO_FIFO_ST_WOF_BITS;
+
+    uint32_t save = n64_int_lock();
+    n64_usb_irq_apply_core0_locked();
+    n64_int_unlock(save);
+}
+
+void n64_usb_irq_handle_core0(void)
+{
+    uint32_t save = n64_int_lock();
+    nvic_hw->icer = 1u << USBCTRL_IRQ;
+    usb_irq_want_armed = false;
+    usb64_ctrl_reg |= 0x8000;
+    n64_int_update_locked();
+    n64_int_unlock(save);
+}
+
+void n64_usb_irq_ipc_enable(void)
+{
+    while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) {
+        (void)sio_hw->fifo_rd;
+    }
+    sio_hw->fifo_st = SIO_FIFO_ST_ROE_BITS | SIO_FIFO_ST_WOF_BITS;
+    cart_irq_enable(SIO_IRQ_PROC0);
+}
+
+void n64_usb_irq_ipc_disable(void)
+{
+    cart_irq_disable(SIO_IRQ_PROC0);
+    cart_irq_clear(SIO_IRQ_PROC0);
+    while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) {
+        (void)sio_hw->fifo_rd;
+    }
+    sio_hw->fifo_st = SIO_FIFO_ST_ROE_BITS | SIO_FIFO_ST_WOF_BITS;
+}
+#else
+void n64_usb_irq_ipc_enable(void)
+{
+}
+
+void n64_usb_irq_ipc_disable(void)
+{
+}
+
+void n64_usb_irq_handle_core0(void)
+{
+}
+#endif
+
 void n64_uart_ctrl_reset(void)
 {
     uint32_t save = n64_int_lock();
@@ -187,6 +267,12 @@ void n64_uart_ctrl_reset(void)
     uart_get_hw(UART_ID)->icr = UART_UARTICR_RXIC_BITS | UART_UARTICR_RTIC_BITS;
 #endif
     uart64_ctrl_reg = 0;
+#if PI_USBCTRL
+    usb_irq_want_armed = false;
+    usb_irq_clear_pending = false;
+    nvic_hw->icer = 1u << USBCTRL_IRQ;
+    cart_irq_clear(USBCTRL_IRQ);
+#endif
     usb64_ctrl_reg &= ~0x8000;
     n64_int_update_locked();
     n64_int_unlock(save);
@@ -286,16 +372,15 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
     if (last_addr >= 0x1fe00000 && last_addr <= 0x1fefffff) {
         uint32_t sram_address = (last_addr & 0xfffff) | USBCTRL_BASE;
         do {
-            word = *((uint32_t *) sram_address);
-            if (usb64_ctrl_reg & 0x80) {
-                word = __builtin_bswap32(word);
-            }
-
             while ((pio->fstat & 0x100) != 0) {
             }
             addr = pio->rxf[0];
 
             if (addr == 0) {
+                word = *((volatile uint32_t *) sram_address);
+                if (usb64_ctrl_reg & 0x80) {
+                    word = __builtin_bswap32(word);
+                }
                 pio->txf[0] = word >> 16;
             } else if (addr & 1) {
                 word = addr & 0xffff0000;
@@ -314,7 +399,7 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                 if (usb64_ctrl_reg & 0x80) {
                     word = __builtin_bswap32(word);
                 }
-                *((uint32_t *) sram_address) = word;
+                *((volatile uint32_t *) sram_address) = word;
             } else {
                 break;
             }
@@ -576,10 +661,15 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
 #if PI_USBCTRL
                 uint32_t save = n64_int_lock();
                 usb64_ctrl_reg &= ~0x8000;
+                bool notify_core0 = false;
+                if ((usb64_ctrl_reg & 0x0010) && !(usb64_ctrl_reg & 0x0001)) {
+                    usb_irq_want_armed = true;
+                    notify_core0 = true;
+                }
                 n64_int_update_locked();
                 n64_int_unlock(save);
-                if (usb64_ctrl_reg & 0x10) {
-                    *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
+                if (notify_core0) {
+                    n64_usb_irq_notify_core0();
                 }
 #endif
             } else if (addr & 1) {
@@ -587,13 +677,23 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                 ctrl_reg = addr >> 16;
 
 #if PI_USBCTRL
+                bool want_irq = ((ctrl_reg & 0x0010) && !(ctrl_reg & 0x0001));
                 uint32_t save = n64_int_lock();
-                if ((ctrl_reg & 0x0001) || !(ctrl_reg & 0x0010)) {
-                    ctrl_reg &= ~0x8000;
+                if (want_irq) {
+                    /* Preserve read-only IRQ pending latch across BSWAP32 writes */
+                    ctrl_reg = (ctrl_reg & ~0x8000u) | (usb64_ctrl_reg & 0x8000u);
+                } else {
+                    ctrl_reg &= ~0x8000u;
+                    usb_irq_want_armed = false;
+                    usb_irq_clear_pending = true;
                 }
                 usb64_ctrl_reg = ctrl_reg;
                 n64_int_update_locked();
                 n64_int_unlock(save);
+
+                if (!want_irq) {
+                    n64_usb_irq_notify_core0();
+                }
 
                 if (ctrl_reg & 0x0001) {
                     if (!(prev_ctrl & 0x0001)) {
@@ -605,20 +705,13 @@ static uint32_t __attribute__((noinline)) handle_ctrl_pi(PIO pio, uint32_t last_
                     }
                 }
 
-                if (ctrl_reg & 0x0010) {
-                    if (!(prev_ctrl & 0x0010)) {
-                        save = n64_int_lock();
-                        n64_int_update_locked();
-                        n64_int_unlock(save);
-                        // irq_set_mask_enabled(1 << USBCTRL_IRQ, true);
-                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICPR_OFFSET)) = 1 << USBCTRL_IRQ;
-                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISER_OFFSET)) = 1 << USBCTRL_IRQ;
-                    }
-                } else {
-                    if (prev_ctrl & 0x0010) {
-                        // irq_set_mask_enabled(1 << USBCTRL_IRQ, false);
-                        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICER_OFFSET)) = 1 << USBCTRL_IRQ;
-                    }
+                if (want_irq && (!(prev_ctrl & 0x0010) || (prev_ctrl & 0x0001))) {
+                    save = n64_int_lock();
+                    usb_irq_want_armed = true;
+                    usb_irq_clear_pending = true;
+                    n64_int_update_locked();
+                    n64_int_unlock(save);
+                    n64_usb_irq_notify_core0();
                 }
 #else
                 usb64_ctrl_reg = ctrl_reg;
@@ -807,6 +900,10 @@ static uint32_t __attribute__((noinline)) handle_rom_pi(PIO pio, uint32_t last_a
 
 void n64_pi(void)
 {
+    /* Core 1 is dedicated to the N64 PI bus: keep all IRQs masked on this core. */
+    nvic_hw->icer = 0xFFFFFFFFu;
+    nvic_hw->icpr = 0xFFFFFFFFu;
+
     PIO pio = pio0;
     pio_clear_instruction_memory(pio);
     uint offset = pio_add_program(pio, &pi_program);

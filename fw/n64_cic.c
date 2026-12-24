@@ -157,6 +157,7 @@ static void cic_save_region(uint8_t is_pal)
     flash_write_page(cic_nv_offset, page);
     flash_quad_cont_read_mode();
     multicore_launch_core1(n64_pi);
+    n64_usb_irq_ipc_enable();
 }
 #endif
 

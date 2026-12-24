@@ -63,3 +63,6 @@ void n64_int_unlock(uint32_t save);
 void n64_int_update_locked(void);
 void n64_uart_irq_init(void);
 void n64_uart_ctrl_reset(void);
+void n64_usb_irq_ipc_enable(void);
+void n64_usb_irq_ipc_disable(void);
+void n64_usb_irq_handle_core0(void);

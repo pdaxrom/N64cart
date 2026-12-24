@@ -703,13 +703,7 @@ void isr_usbctrl(void)
 {
 #ifdef PI_USBCTRL
     if (gpio_get(N64_COLD_RESET)) {
-        *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ICER_OFFSET)) = 1 << USBCTRL_IRQ;
-
-        uint32_t save = n64_int_lock();
-        usb64_ctrl_reg |= 0x8000;
-        n64_int_update_locked();
-        n64_int_unlock(save);
-
+        n64_usb_irq_handle_core0();
         return;
     }
 #endif

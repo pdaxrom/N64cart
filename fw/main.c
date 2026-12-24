@@ -139,6 +139,7 @@ const struct flash_chip *get_flash_info(void)
 
 void cart_stop_core1_safe(void)
 {
+    n64_usb_irq_ipc_disable();
     uint32_t s_int = cart_spin_lock(CART_SPINLOCK_N64_INT);
     uint32_t s_rtc = cart_spin_lock(CART_SPINLOCK_N64_RTC);
     uint32_t s_tx = cart_spin_lock(CART_SPINLOCK_UART_TX);
@@ -210,6 +211,7 @@ void n64_pi_restart(void)
 {
     cart_stop_core1_safe();
     multicore_launch_core1(n64_pi);
+    n64_usb_irq_ipc_enable();
 }
 
 void wait_core1_rom_ready(void)
@@ -420,6 +422,7 @@ int main(void)
     core1_rom_ready = false;
     __dmb();
     multicore_launch_core1(core1_boot_and_pi);
+    n64_usb_irq_ipc_enable();
 
     usbd_start();
 
