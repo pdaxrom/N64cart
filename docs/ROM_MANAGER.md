@@ -32,6 +32,7 @@ For cartridge hardware setup, firmware flashing, and initial upload via `usb-rom
 - **GameShark cheat engine:** built-in IPL3 boot patcher and runtime MIPS code engine supporting `.cht` files in `/cheats/`, default-enabled auto-run cheats, and an on-console cheat editor.
 - **8-bit / 16-bit emulator launching:** direct launch of NES, SNES, GB/GBC, and SMS/GG/SG-1000 ROMs via emulator cores in `/emuls/`.
 - **Controller Pak (`.mpk`) manager:** live detection on Ports 1–4, note viewer, backup to `/saves/*.mpk`, byte-verified restore, filesystem check/repair (`fsck`), and format.
+- **USB2N64 adapter info & Joybus OTA:** detects connected `usb2n64-adapter` units across Ports 1–4 in **System Info** (firmware version and git build hash) and updates them over Joybus from raw `.bin` images stored on the cartridge flash with full header/CRC-32 verification.
 - **Built-in viewers & editor:** image viewer (JPEG, PNG, BMP, TGA, GIF) with direct wallpaper selection, plain-text viewer, and full-featured on-console text editor with selection, clipboard, and Undo/Redo.
 - **Live USB reload:** automatically refreshes the file list when files are modified over USB from a host PC.
 - **Built-in help:** press `C-Up` (or `F1` on a keyboard) at any time for an interactive controls reference.
@@ -64,10 +65,13 @@ All supported input devices are auto-detected across **Ports 1–4** and can be 
 | | `C-Up` | Show Controls & Help |
 | | `C-Left` | Hide / show UI (view wallpaper) |
 | **Settings** | `D-Pad Left/Right` | Adjust value (hold to accelerate on opacity / LED sliders) |
-| | `A` | Edit / open sub-dialog (e.g. Date/Time, RGB LED, Mouse Settings) |
+| | `A` | Edit / open sub-dialog (Date/Time, RGB LED, Mouse, System Info) |
 | | `B` | Save settings to `/n64cart.cfg` and return |
 | | `Z` | Cancel and exit without saving |
-| **ROM Options** | `D-Pad Left/Right` / `A` | Change Save Type / TV Mode, open Cheats, Reset, or Run ROM Now |
+| **System Info** | `A` | Launch Joybus OTA firmware update for a connected `usb2n64-adapter` (`.bin`) |
+| | `C-Up` / `F5` | Refresh RTC clock and re-probe Ports 1–4 for adapters |
+| | `B` / `Z` | Close System Information |
+| **ROM Options** | `D-Pad Left/Right` / `A` | Change Save Type / TV Mode / IP64 Boot Env, assign Save File, open Cheats, Reset, or Run ROM Now |
 | | `B` / `Z` | Save overrides & return / Cancel |
 | **Cheats** | `A` / `C-Right` / `Space` / `Left Click` | Toggle cheat on/off |
 | | `Start` | Launch ROM with currently toggled cheats |
