@@ -253,7 +253,7 @@ Press `Z` (or `F10` / click `Z:Settings`) in the browser to open **Settings**:
 - **Mouse Settings:** enabled when an N64 mouse is connected; adjusts pointer speed (`1–10`) and scroll wheel sensitivity (`1–10`).
 - **Protect Files:** child-safe read-only mode that disables creating, renaming, moving, copying, editing, and deleting files/folders as well as config writes.
 - **Settings PIN:** optional 4-digit PIN to lock access to Settings and cancelling Autoboot. When a PIN is set, `/n64cart.cfg` is hidden from the on-console file browser (it remains accessible from a host PC over USB via `usb-romfs` if you ever need to view or clear the PIN).
-- **System Information:** displays manager version, cartridge firmware version & git hash, board/region, flash chip & free space, RAM size, and RTC clock.
+- **System Information:** displays manager version, cartridge firmware version & git hash, board/region, UART capabilities, flash chip & free space, RAM size, RTC clock, and any connected `usb2n64-adapter` units across Ports 1–4 (firmware version & git build hash). When an OTA-capable adapter is detected, press `A` (**Update OTA**) to pick a raw `usb2n64_adapter.bin` image from the cartridge flash, validate its RP2040 `boot2`/vector header and CRC-32, flash it over Joybus, and automatically verify the new version after reboot.
 
 ---
 

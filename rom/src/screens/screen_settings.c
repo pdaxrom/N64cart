@@ -16,6 +16,7 @@
 #include "core/romfs_mgr.h"
 #include "core/rom_loader.h"
 #include "core/rtc_util.h"
+#include "screens/screen_ota.h"
 #include "screens/screen_settings.h"
 #include "ui/ui_core.h"
 #include "ui/ui_datetime.h"
@@ -374,102 +375,6 @@ static void led_preview_cb(uint8_t r, uint8_t g, uint8_t b, void *user_data)
 {
     (void)user_data;
     config_apply_led(r, g, b);
-}
-
-static void show_system_info(void)
-{
-    static const char *const tv_names[] = { "PAL", "NTSC", "M-PAL" };
-    int tv = get_tv_type();
-    const char *tv_str = (tv >= 0 && tv <= 2) ? tv_names[tv] : "Unknown";
-    const struct flash_chip *chip = get_flash_info();
-
-    char free_str[24];
-    romfs_mgr_human_size((double)romfs_mgr_free_bytes(), free_str, sizeof(free_str));
-
-    rtc_tm_t tm;
-    char rtc_buf[24];
-    rtc_get_tm(&tm);
-    rtc_format_full(&tm, rtc_buf, sizeof(rtc_buf));
-
-    uint32_t fw_ver = n64cart_fw_version();
-    uint32_t fw_hash = n64cart_fw_hash();
-    uint32_t hw_caps = n64cart_hw_caps();
-
-    char line_mgr[48];
-    char line_fw[48];
-    char line_board[48];
-    char line_uart[48];
-    char line_tv[48];
-    char line_res[48];
-    char line_flash[48];
-    char line_romfs[48];
-    char line_rtc[48];
-
-    snprintf(line_mgr, sizeof(line_mgr), "Manager: v%s (%s)", MANAGER_VERSION_STR, GIT_HASH);
-    if (fw_ver != 0) {
-        if (fw_hash != 0) {
-            snprintf(line_fw, sizeof(line_fw), "Cart FW: v%lu.%lu (%07lx)",
-                     (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xff),
-                     (unsigned long)fw_hash);
-        } else {
-            snprintf(line_fw, sizeof(line_fw), "Cart FW: v%lu.%lu",
-                     (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xff));
-        }
-    } else {
-        snprintf(line_fw, sizeof(line_fw), "Cart FW: legacy (<1.14)");
-    }
-
-    if (hw_caps != 0) {
-        const char *cic_reg = ((hw_caps & N64CART_REGION_MASK) == N64CART_REGION_PAL) ? "PAL" : "NTSC";
-        if (hw_caps & N64CART_CAP_CIC_AUTO) {
-            snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s Auto)",
-                     n64cart_board_name(hw_caps), cic_reg);
-        } else {
-            snprintf(line_board, sizeof(line_board), "Board: N64cart %s (%s)",
-                     n64cart_board_name(hw_caps), cic_reg);
-        }
-        if (hw_caps & N64CART_CAP_UART) {
-            snprintf(line_uart, sizeof(line_uart), "UART: %s%s%s",
-                     (hw_caps & N64CART_CAP_UART_QUIET) ? "Quiet" : "Basic",
-                     (hw_caps & N64CART_CAP_UART_IRQ) ? ", IRQ" : "",
-                     (hw_caps & N64CART_CAP_UART_TX_BUF) ? ", TXBuf" : "");
-        } else {
-            snprintf(line_uart, sizeof(line_uart), "UART: None");
-        }
-    } else {
-        line_board[0] = '\0';
-        line_uart[0] = '\0';
-    }
-
-    snprintf(line_tv, sizeof(line_tv), "Video: %s  RDRAM: %d MB",
-             tv_str, is_memory_expanded() ? 8 : 4);
-    snprintf(line_res, sizeof(line_res), "Display: %dx%d", ui_width(), ui_height());
-    if (chip) {
-        snprintf(line_flash, sizeof(line_flash), "Flash: %s (%d MB)", chip->name, chip->rom_size);
-    } else {
-        snprintf(line_flash, sizeof(line_flash), "Flash: Unknown");
-    }
-    snprintf(line_romfs, sizeof(line_romfs), "ROMFS Free: %s", free_str);
-    snprintf(line_rtc, sizeof(line_rtc), "RTC: %s", rtc_buf);
-
-    const char *lines[10];
-    int line_count = 0;
-    lines[line_count++] = line_mgr;
-    lines[line_count++] = line_fw;
-    if (line_board[0] != '\0') {
-        lines[line_count++] = line_board;
-    }
-    if (line_uart[0] != '\0') {
-        lines[line_count++] = line_uart;
-    }
-    lines[line_count++] = line_tv;
-    lines[line_count++] = line_res;
-    lines[line_count++] = line_flash;
-    lines[line_count++] = line_romfs;
-    lines[line_count++] = line_rtc;
-    lines[line_count++] = "(c) sashz /pdaXrom.org/ 2022-2026";
-
-    ui_msgbox_lines("System Information", lines, line_count);
 }
 
 static void settings_row_cb(int index, char *left_buf, size_t left_size,
@@ -984,7 +889,7 @@ void screen_settings_open(void)
                 }
                 break;
             case SET_SYSTEM_INFO:
-                show_system_info();
+                screen_sysinfo_open();
                 ui_dirty_all();
                 break;
             }
