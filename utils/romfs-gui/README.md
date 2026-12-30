@@ -67,6 +67,24 @@ The Linux `deploy` target creates:
 - `build-linux/deploy/romfs_gui-linux-portable`
 - `build-linux/deploy/romfs_gui-linux-portable.tar.gz`
 
+4. Build an AppImage:
+   ```bash
+   cmake --build build-linux --target appimage
+   ```
+
+The Linux `appimage` target packages an `AppDir` with the required Qt 6 libraries, plugins, translations, `libusb-1.0`, desktop entry, and icons, then runs `appimagetool` (auto-downloaded into `build-linux/tools/` if not already installed or set via `APPIMAGETOOL`) to produce:
+- `build-linux/deploy/ROMFS_Manager-<version>-<arch>.AppImage`
+
+When building against a standalone Qt installation (for example `/home/sash/Qt/6.x.y/gcc_64`) and system `libusb-1.0-0-dev`:
+```bash
+cmake -B build-linux -S . \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH=/home/sash/Qt/6.11.1/gcc_64 \
+  -DVCPKG_MANIFEST_INSTALL=OFF
+cmake --build build-linux -j$(nproc)
+cmake --build build-linux --target appimage
+```
+
 ## Windows Build
 
 ### Install dependencies

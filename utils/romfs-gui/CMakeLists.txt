@@ -66,6 +66,20 @@ project(romfs_gui LANGUAGES C CXX)
 
 set(ROMFS_GUI_APP_NAME "ROMFS Manager")
 
+set(ROMFS_GUI_RELEASE_VERSION "")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../fw/CMakeLists.txt")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../../fw/CMakeLists.txt" _fw_ver_line
+         REGEX "^set\\(FIRMWARE_VERSION[ \t]+0x[0-9A-Fa-f]+\\)")
+    if(_fw_ver_line MATCHES "0x([0-9A-Fa-f][0-9A-Fa-f])([0-9A-Fa-f][0-9A-Fa-f])")
+        math(EXPR _fw_ver_major "0x${CMAKE_MATCH_1}")
+        math(EXPR _fw_ver_minor "0x${CMAKE_MATCH_2}")
+        set(ROMFS_GUI_RELEASE_VERSION "${_fw_ver_major}.${_fw_ver_minor}")
+    endif()
+endif()
+if(NOT ROMFS_GUI_RELEASE_VERSION)
+    set(ROMFS_GUI_RELEASE_VERSION "1.0")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -284,8 +298,10 @@ elseif(UNIX AND LIBUSB_LIBDIR)
 endif()
 list(REMOVE_DUPLICATES LIBUSB_RUNTIME_FILES)
 
-set(ROMFS_GUI_GIT_HASH "")
-if(GIT_FOUND)
+if(NOT DEFINED ROMFS_GUI_GIT_HASH)
+    set(ROMFS_GUI_GIT_HASH "")
+endif()
+if(NOT ROMFS_GUI_GIT_HASH AND GIT_FOUND)
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
@@ -580,6 +596,20 @@ elseif(UNIX)
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         DEPENDS romfs-gui
         COMMENT "Bundling portable Linux package for ${ROMFS_GUI_APP_NAME}"
+        VERBATIM
+    )
+
+    set(ROMFS_GUI_APPIMAGE_DEPLOY_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/deploy-appimage.sh")
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/scripts/deploy-appimage.sh.in
+                   ${ROMFS_GUI_APPIMAGE_DEPLOY_SCRIPT}
+                   @ONLY)
+    add_custom_target(appimage
+        COMMAND bash "${ROMFS_GUI_APPIMAGE_DEPLOY_SCRIPT}"
+                "$<TARGET_FILE:romfs-gui>"
+                "${CMAKE_CURRENT_BINARY_DIR}/deploy/AppDir"
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        DEPENDS romfs-gui
+        COMMENT "Building AppImage for ${ROMFS_GUI_APP_NAME} ${ROMFS_GUI_RELEASE_VERSION}"
         VERBATIM
     )
 endif()
