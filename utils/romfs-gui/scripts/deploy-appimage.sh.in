@@ -289,9 +289,14 @@ fi
 
 # Install icons (SVG + 256x256 PNG)
 ICON_SVG="${SOURCE_DIR}/icons/icon.svg"
+ICON_PNG_SRC="${SOURCE_DIR}/icons/icon.png"
 ICON_PNG="${APPDIR}/usr/share/icons/hicolor/256x256/apps/romfs-manager.png"
 if [[ -f "${ICON_SVG}" ]]; then
     cp -a "${ICON_SVG}" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/romfs-manager.svg"
+fi
+if [[ -f "${ICON_PNG_SRC}" ]]; then
+    cp -a "${ICON_PNG_SRC}" "${ICON_PNG}"
+elif [[ -f "${ICON_SVG}" ]]; then
     if command -v rsvg-convert >/dev/null 2>&1; then
         rsvg-convert -w 256 -h 256 "${ICON_SVG}" -o "${ICON_PNG}"
     elif command -v magick >/dev/null 2>&1; then
@@ -299,14 +304,13 @@ if [[ -f "${ICON_SVG}" ]]; then
     elif command -v convert >/dev/null 2>&1; then
         convert -background none -density 384 "${ICON_SVG}" -resize 256x256 "${ICON_PNG}"
     fi
+fi
 
-    if [[ -f "${ICON_PNG}" ]]; then
-        cp -a "${ICON_PNG}" "${APPDIR}/romfs-manager.png"
-        cp -a "${ICON_PNG}" "${APPDIR}/.DirIcon"
-    else
-        cp -a "${ICON_SVG}" "${APPDIR}/romfs-manager.svg"
-        cp -a "${ICON_SVG}" "${APPDIR}/.DirIcon"
-    fi
+if [[ -f "${ICON_PNG}" ]]; then
+    cp -a "${ICON_PNG}" "${APPDIR}/romfs-manager.png"
+    cp -a "${ICON_PNG}" "${APPDIR}/.DirIcon"
+elif [[ -f "${ICON_SVG}" ]]; then
+    cp -a "${ICON_SVG}" "${APPDIR}/romfs-manager.svg"
 fi
 
 # Locate or download appimagetool
