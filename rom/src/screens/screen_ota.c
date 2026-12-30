@@ -491,7 +491,7 @@ void screen_sysinfo_open(void)
                      (unsigned long)(fw_ver >> 8), (unsigned long)(fw_ver & 0xff));
         }
     } else {
-        snprintf(line_fw, sizeof(line_fw), "Cart FW: legacy (<1.14)");
+        snprintf(line_fw, sizeof(line_fw), "Cart FW: legacy (<2.0)");
     }
 
     if (hw_caps != 0) {

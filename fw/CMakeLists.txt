@@ -80,7 +80,7 @@ if(NOT GIT_HASH)
     set(GIT_HASH "0000000")
 endif()
 
-set(FIRMWARE_VERSION 0x010d)
+set(FIRMWARE_VERSION 0x0200)
 
 add_compile_options(
     -Wall

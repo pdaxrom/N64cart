@@ -61,7 +61,7 @@ Include `<libdragon.h>` (which pulls in `<n64cart.h>` when `LIBDRAGON_PREVIEW = 
 | `uint32_t n64cart_get_hw_caps(void)` | Return cached `HW_CAPS` bitmask (`0x1FD01034`) |
 | `n64cart_board_t n64cart_get_board(void)` | Return board ID (`V2`, `V3`, `PICO`, `PICO_LITE`, `UNKNOWN`) |
 | `const char *n64cart_get_board_name(n64cart_board_t)` | Human-readable board name (`"v2"`, `"v3"`, `"pico"`, `"pico-lite"`) |
-| `uint32_t n64cart_get_fw_version(void)` | Firmware version (`0x010D` = v1.13) |
+| `uint32_t n64cart_get_fw_version(void)` | Firmware version (`0x0200` = v2.0) |
 | `uint32_t n64cart_get_fw_hash(void)` | Firmware short git commit hash |
 | `uint32_t n64cart_get_fw_size(void)` | Firmware binary size in bytes |
 | `bool n64cart_led_set(uint32_t value)` | Set single LED (bit 0 on `v2`/`pico`) or 24-bit `0xRRGGBB` WS2812 RGB LED on `v3` |
@@ -179,7 +179,7 @@ Example GDB session:
 
 ```gdb
 (gdb) monitor info
-N64cart board=v3 caps=0x0007FF02 fw=v1.13(...) ram=8MB sw_bp=0/32 watch=off irq=cart_int quiet=on
+N64cart board=v3 caps=0x0007FF02 fw=v2.0(...) ram=8MB sw_bp=0/32 watch=off irq=cart_int quiet=on
 
 (gdb) monitor led 00ff00
 LED <- 0x00FF00 (ok)
