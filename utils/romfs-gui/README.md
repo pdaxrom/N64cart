@@ -113,8 +113,9 @@ cmake --build build-linux --target appimage
 ```
 
 Notes:
+- For broad distribution compatibility (such as Ubuntu 22.04 LTS / `appimage.github.io`, `glibc <= 2.35`), build the AppImage inside an `ubuntu:22.04` container with the Qt SDK mounted read-only.
 - On distributions without FUSE2, run the AppImage with `--appimage-extract-and-run`.
-- On GNOME/Wayland, the application sets `desktopFileName` to `romfs-manager` to match the bundled `romfs-manager.desktop` when integrated with a desktop launcher (e.g. Gear Lever or AppImageLauncher).
+- On GNOME/Wayland, the application sets `desktopFileName` to `org.pdaxrom.romfsmanager` to match the bundled `org.pdaxrom.romfsmanager.desktop` when integrated with a desktop launcher (e.g. Gear Lever or AppImageLauncher).
 
 ## Windows Build
 

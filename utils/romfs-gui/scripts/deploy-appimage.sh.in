@@ -70,6 +70,7 @@ mkdir -p \
     "${APPDIR}/usr/plugins" \
     "${APPDIR}/usr/translations" \
     "${APPDIR}/usr/share/applications" \
+    "${APPDIR}/usr/share/metainfo" \
     "${APPDIR}/usr/share/icons/hicolor/scalable/apps" \
     "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 
@@ -158,10 +159,19 @@ should_bundle_lib() {
         libxcb-render-util.so*|\
         libxcb-util.so*|\
         libxcb-xkb.so*|\
+        libxcb-xinput.so*|\
         libxkbcommon-x11.so*|\
         libxkbcommon.so*|\
+        libOpenGL.so*|\
+        libwayland-cursor.so*|\
+        libwayland-egl.so*|\
         libdouble-conversion.so*|\
         libb2.so*|\
+        libgomp.so*|\
+        libharfbuzz.so*|\
+        libgraphite2.so*|\
+        libproxy.so*|\
+        libjpeg.so*|\
         libpcre2-16.so*|\
         libmd4c.so*)
             return 0
@@ -269,7 +279,8 @@ EOF
 chmod +x "${APPDIR}/usr/bin/romfs-manager"
 
 # Write Desktop Entry
-DESKTOP_FILE="${APPDIR}/usr/share/applications/romfs-manager.desktop"
+APP_ID="org.pdaxrom.romfsmanager"
+DESKTOP_FILE="${APPDIR}/usr/share/applications/${APP_ID}.desktop"
 cat > "${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
@@ -281,11 +292,50 @@ Terminal=false
 Categories=Utility;FileTools;
 StartupWMClass=${APP_DISPLAY_NAME}
 EOF
-cp -a "${DESKTOP_FILE}" "${APPDIR}/romfs-manager.desktop"
+cp -a "${DESKTOP_FILE}" "${APPDIR}/${APP_ID}.desktop"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "${DESKTOP_FILE}"
 fi
+
+# Write AppStream metadata
+METAINFO_FILE="${APPDIR}/usr/share/metainfo/${APP_ID}.appdata.xml"
+cat > "${METAINFO_FILE}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>${APP_ID}</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>BSD-2-Clause</project_license>
+  <name>${APP_DISPLAY_NAME}</name>
+  <summary>Manage files on N64cart over USB or remote proxy</summary>
+  <description>
+    <p>
+      ROMFS Manager is the desktop utility for N64cart, allowing you to browse,
+      upload, download, and organize ROMs and files on the cartridge flash over
+      USB or through a remote proxy.
+    </p>
+  </description>
+  <launchable type="desktop-id">${APP_ID}.desktop</launchable>
+  <url type="homepage">https://github.com/pdaxrom/N64cart</url>
+  <url type="bugtracker">https://github.com/pdaxrom/N64cart/issues</url>
+  <developer id="org.pdaxrom">
+    <name>pdaXrom</name>
+  </developer>
+  <provides>
+    <binary>romfs-manager</binary>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>ROMFS Manager main window</caption>
+      <image>https://raw.githubusercontent.com/pdaxrom/N64cart/main/pics/romfs-manager.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="${APP_RELEASE_VERSION}" date="$(date -u +%Y-%m-%d)"/>
+  </releases>
+</component>
+EOF
 
 # Install icons (SVG + 256x256 PNG)
 ICON_SVG="${SOURCE_DIR}/icons/icon.svg"

@@ -83,7 +83,7 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName("pdaXrom");
     QApplication::setApplicationDisplayName("ROMFS Manager");
 #if defined(Q_OS_LINUX)
-    QGuiApplication::setDesktopFileName(QStringLiteral("romfs-manager"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("org.pdaxrom.romfsmanager"));
 #endif
 
     const QLocale locale = applicationLocale();
