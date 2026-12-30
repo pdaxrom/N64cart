@@ -23,11 +23,22 @@ The project auto-detects `vcpkg` in:
 If your local vcpkg clone lives elsewhere, set:
 
 ```bash
-export VCPKG_ROOT=/Users/sash/Work/vcpkg
+export VCPKG_ROOT=/path/to/vcpkg
 ```
 
-You can still build against a system `libusb` if you skip the vcpkg toolchain and provide `libusb-1.0` through your package manager.
+You can still build against a system `libusb` if you skip the vcpkg toolchain (`-DCMAKE_TOOLCHAIN_FILE="" -DVCPKG_MANIFEST_INSTALL=OFF`) and provide `libusb-1.0` through your package manager.
 With the vcpkg toolchain active, manifest mode is enabled automatically, so the first configure downloads and installs declared dependencies.
+
+## Release Packaging Targets
+
+All release packaging targets derive the application version from `FIRMWARE_VERSION` in `fw/CMakeLists.txt` (for example `0x0200` -> `2.0`):
+
+| Platform | CMake target | Output artifact |
+|----------|--------------|-----------------|
+| macOS (`arm64` / `x86_64` / `universal`) | `dmg` | `deploy/ROMFS_Manager-<version>-<arch>.dmg` |
+| Linux (`x86_64` / `aarch64`) | `appimage` | `deploy/ROMFS_Manager-<version>-<arch>.AppImage` |
+| Linux portable tarball | `deploy` | `deploy/romfs_gui-linux-portable.tar.gz` |
+| Windows (`win64-x86_64` / `win64-arm64`) | `zip` | `deploy/ROMFS_Manager-<version>-<arch>.zip` |
 
 ## macOS Build
 
@@ -48,14 +59,17 @@ Notes:
 
 Example release `arm64` DMG build using standalone Qt and Homebrew `libusb`:
 ```bash
-cmake -B build-macos -S . \
+cmake -B build-macos -S . -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_PREFIX_PATH=/Users/sash/Qt/6.12.1/macos \
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.y/macos \
+  -DCMAKE_TOOLCHAIN_FILE="" \
   -DVCPKG_MANIFEST_INSTALL=OFF
 cmake --build build-macos -j$(sysctl -n hw.ncpu)
 cmake --build build-macos --target dmg
 ```
+
+For single-architecture builds (`arm64` or `x86_64`), the `dmg` script automatically strips unused slices from universal Qt frameworks with `lipo -thin` before codesigning. Set `CODESIGN_IDENTITY` in the environment to sign with a Developer ID instead of the default ad-hoc signature (`-`).
 
 ## Linux Build
 
@@ -87,15 +101,20 @@ The Linux `deploy` target creates:
 The Linux `appimage` target packages an `AppDir` with the required Qt 6 libraries, plugins, translations, `libusb-1.0`, desktop entry, and icons, then runs `appimagetool` (auto-downloaded into `build-linux/tools/` if not already installed or set via `APPIMAGETOOL`) to produce:
 - `build-linux/deploy/ROMFS_Manager-<version>-<arch>.AppImage`
 
-When building against a standalone Qt installation (for example `/home/sash/Qt/6.x.y/gcc_64`) and system `libusb-1.0-0-dev`:
+When building against a standalone Qt installation (`gcc_64` on `x86_64` or `gcc_arm64` on `aarch64`) and system `libusb-1.0-0-dev`:
 ```bash
 cmake -B build-linux -S . \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/home/sash/Qt/6.11.1/gcc_64 \
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.y/gcc_64 \
+  -DCMAKE_TOOLCHAIN_FILE="" \
   -DVCPKG_MANIFEST_INSTALL=OFF
 cmake --build build-linux -j$(nproc)
 cmake --build build-linux --target appimage
 ```
+
+Notes:
+- On distributions without FUSE2, run the AppImage with `--appimage-extract-and-run`.
+- On GNOME/Wayland, the application sets `desktopFileName` to `romfs-manager` to match the bundled `romfs-manager.desktop` when integrated with a desktop launcher (e.g. Gear Lever or AppImageLauncher).
 
 ## Windows Build
 
@@ -110,30 +129,39 @@ cmake --build build-linux --target appimage
    .\bootstrap-vcpkg.bat
    ```
 
-### Build steps
+### Build steps (MinGW 64-bit)
+
+Add Qt, MinGW, CMake, and Ninja to `PATH` (for example from the Qt installer):
 
 ```powershell
+$env:PATH = "C:\Qt\6.x.y\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\CMake\bin;C:\Qt\Tools\Ninja;$env:PATH"
+$env:VCPKG_ROOT = "C:\path\to\vcpkg"
+
 cd utils\romfs-gui
 cmake -B build-win -S . -G "Ninja" `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_PREFIX_PATH="C:\Qt\6.x.y\mingw_64" `
   -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
   -DVCPKG_TARGET_TRIPLET=x64-mingw-dynamic
-cmake --build build-win
+cmake --build build-win --parallel
+cmake --build build-win --target zip
 ```
 
 Notes:
 - Windows does not use `pkg-config`; `libusb` is discovered directly from the vcpkg toolchain prefixes.
 - Use `x64-mingw-dynamic` with the `Qt ... mingw_64` kit. `x64-windows` is for MSVC builds.
 - The first configure installs manifest dependencies automatically unless you pass `-DVCPKG_MANIFEST_INSTALL=OFF`.
-Run `cmake --build build-win --target deploy` to execute `windeployqt`/`windeployqt6` and copy `libusb` next to the `.exe`.
-Running `windeployqt6.exe` manually deploys Qt runtime only; `libusb-1.0.dll` is copied by the project build/deploy logic.
+- Run `cmake --build build-win --target deploy` to execute `windeployqt`/`windeployqt6` and copy `libusb-1.0.dll` next to the `.exe`.
+- Run `cmake --build build-win --target zip` to stage a standalone folder (with Qt runtime, SVG plugins, MinGW runtime, translations, and `libusb-1.0.dll`) and archive it to `build-win/deploy/ROMFS_Manager-<version>-win64-<arch>.zip`.
+- Running `windeployqt6.exe` manually deploys Qt runtime only; `libusb-1.0.dll` is copied by the project build/deploy logic.
 
 Use `cmake --build <build-dir> --target romfs-gui_lupdate` if you change strings; `romfs-gui_lrelease` regenerates QM files.
 
 ## Running
 
-- macOS: launch `build-macos/ROMFS Manager.app`
-- Linux: run `./build-linux/ROMFS\ Manager`
-- Windows: run `build-win/ROMFS Manager.exe` or the deployed copy after `--target deploy`
+- macOS: launch `build-macos/ROMFS Manager.app` or install from `build-macos/deploy/ROMFS_Manager-<version>-<arch>.dmg`
+- Linux: run `./build-linux/ROMFS\ Manager` or `./build-linux/deploy/ROMFS_Manager-<version>-<arch>.AppImage`
+- Windows: run `build-win/ROMFS Manager.exe`, the deployed copy after `--target deploy`, or extract `build-win/deploy/ROMFS_Manager-<version>-win64-<arch>.zip`
 
 ## TODO
 

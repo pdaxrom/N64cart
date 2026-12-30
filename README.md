@@ -346,7 +346,9 @@ On the client, `remote-romfs` takes the same commands as `usb-romfs`. Add the pr
 
 ## ROMFS Manager
 
-[ROMFS Manager](utils/romfs-gui) is a desktop application built with Qt. You can use it to browse, upload, and download files on N64cart over USB or through a remote proxy.
+[ROMFS Manager](utils/romfs-gui) is a desktop application built with Qt 6. You can use it to browse, upload, and download files on N64cart over USB or through a remote proxy.
+
+See [utils/romfs-gui/README.md](utils/romfs-gui/README.md) for build and release packaging instructions (macOS `.dmg`, Linux `x86_64`/`aarch64` `.AppImage`, and Windows `x86_64` `.zip`).
 
 <img src="pics/romfs-manager.png" width="480" />
 

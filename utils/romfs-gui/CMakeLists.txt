@@ -553,6 +553,21 @@ if(WIN32)
             COMMENT "Running windeployqt on ${ROMFS_GUI_APP_NAME}"
             VERBATIM
         )
+
+        set(ROMFS_GUI_LIBUSB_RUNTIME_WIN "${_libusb_runtime_release_selected}")
+        set(ROMFS_GUI_WIN_ZIP_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/deploy-win-zip.ps1")
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/scripts/deploy-win-zip.ps1.in
+                       ${ROMFS_GUI_WIN_ZIP_SCRIPT}
+                       @ONLY)
+        add_custom_target(zip
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${ROMFS_GUI_WIN_ZIP_SCRIPT}"
+                    "$<TARGET_FILE:romfs-gui>"
+                    "$<IF:$<CONFIG:Debug>,${_libusb_runtime_debug_selected},${_libusb_runtime_release_selected}>"
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+            DEPENDS romfs-gui
+            COMMENT "Packaging Windows ZIP for ${ROMFS_GUI_APP_NAME} ${ROMFS_GUI_RELEASE_VERSION}"
+            VERBATIM
+        )
     endif()
 elseif(APPLE)
     find_program(QT_MACDEPLOYQT_EXECUTABLE

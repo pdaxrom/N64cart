@@ -1,0 +1,134 @@
+param(
+    [string]$AppBinary = "@CMAKE_CURRENT_BINARY_DIR@/@ROMFS_GUI_APP_NAME@.exe",
+    [string]$LibUsbDll = "@ROMFS_GUI_LIBUSB_RUNTIME_WIN@",
+    [string]$OutputZip = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+$AppDisplayName = "@ROMFS_GUI_APP_NAME@"
+$ReleaseVersion = "@ROMFS_GUI_RELEASE_VERSION@"
+$BuildDir = "@CMAKE_CURRENT_BINARY_DIR@"
+$WinDeployQt = "@QT_WINDEPLOYQT_EXECUTABLE@"
+
+if (-not (Test-Path $AppBinary)) {
+    throw "App binary not found: $AppBinary"
+}
+if (-not $WinDeployQt -or -not (Test-Path $WinDeployQt)) {
+    throw "windeployqt executable not found: $WinDeployQt"
+}
+
+$QtBinDir = Split-Path -Parent $WinDeployQt
+$QtRoot = Split-Path -Parent $QtBinDir
+$QtPluginsDir = Join-Path $QtRoot "plugins"
+
+# Determine architecture suffix from PE header (0x8664 = x86_64, 0xaa64 = arm64)
+$Arch = "win64"
+try {
+    $bytes = [System.IO.File]::ReadAllBytes($AppBinary)
+    $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+    $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+    if ($machine -eq 0x8664) {
+        $Arch = "win64-x86_64"
+    } elseif ($machine -eq 0xAA64) {
+        $Arch = "win64-arm64"
+    } elseif ($machine -eq 0x014C) {
+        $Arch = "win32"
+    }
+} catch {
+    $Arch = "win64"
+}
+
+$BundleName = "ROMFS_Manager-$ReleaseVersion-$Arch"
+$DeployDir = Join-Path $BuildDir "deploy"
+$StagingDir = Join-Path $DeployDir $BundleName
+if (-not $OutputZip) {
+    $OutputZip = Join-Path $DeployDir "$BundleName.zip"
+}
+
+Write-Host "Packaging Windows ZIP for $AppDisplayName $ReleaseVersion ($Arch)"
+Write-Host "  binary:  $AppBinary"
+Write-Host "  qt:      $QtRoot"
+Write-Host "  staging: $StagingDir"
+Write-Host "  output:  $OutputZip"
+
+if (Test-Path $StagingDir) {
+    Remove-Item -Recurse -Force $StagingDir
+}
+New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputZip) | Out-Null
+
+$AppBinaryDir = Split-Path -Parent $AppBinary
+$StagedExe = Join-Path $StagingDir (Split-Path -Leaf $AppBinary)
+Copy-Item -Force $AppBinary $StagedExe
+
+# Copy compiled app + qtbase translations from build directory
+$BuildTranslations = Join-Path $AppBinaryDir "translations"
+if (Test-Path $BuildTranslations) {
+    $StagedTranslations = Join-Path $StagingDir "translations"
+    New-Item -ItemType Directory -Force -Path $StagedTranslations | Out-Null
+    Copy-Item -Force (Join-Path $BuildTranslations "*.qm") $StagedTranslations
+}
+
+# Copy libusb runtime DLL
+if ($LibUsbDll -and (Test-Path $LibUsbDll)) {
+    Copy-Item -Force $LibUsbDll $StagingDir
+} else {
+    foreach ($candidate in @("libusb-1.0.dll", "liblibusb-1.0.dll")) {
+        $p = Join-Path $AppBinaryDir $candidate
+        if (Test-Path $p) {
+            Copy-Item -Force $p $StagingDir
+            break
+        }
+    }
+}
+
+# Run windeployqt on the staged executable
+& $WinDeployQt --release --no-translations --compiler-runtime $StagedExe
+if ($LASTEXITCODE -ne 0) {
+    throw "windeployqt failed with exit code $LASTEXITCODE"
+}
+
+# Ensure SVG icon/image plugins and Qt6Svg.dll are present (app icons are .svg in resources.qrc)
+$SvgDll = Join-Path $QtBinDir "Qt6Svg.dll"
+if ((Test-Path $SvgDll) -and -not (Test-Path (Join-Path $StagingDir "Qt6Svg.dll"))) {
+    Copy-Item -Force $SvgDll $StagingDir
+}
+foreach ($relPlugin in @("iconengines\qsvgicon.dll", "imageformats\qsvg.dll")) {
+    $src = Join-Path $QtPluginsDir $relPlugin
+    $dst = Join-Path $StagingDir $relPlugin
+    if ((Test-Path $src) -and -not (Test-Path $dst)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+        Copy-Item -Force $src $dst
+    }
+}
+
+# Ensure MinGW runtime DLLs are present when built with MinGW
+$CompilerBin = $null
+$GxxCmd = Get-Command "g++.exe" -ErrorAction SilentlyContinue
+if ($GxxCmd) {
+    $CompilerBin = Split-Path -Parent $GxxCmd.Source
+}
+foreach ($mingwDll in @("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")) {
+    $dstDll = Join-Path $StagingDir $mingwDll
+    if (-not (Test-Path $dstDll)) {
+        foreach ($searchDir in @($QtBinDir, $CompilerBin)) {
+            if ($searchDir) {
+                $srcDll = Join-Path $searchDir $mingwDll
+                if (Test-Path $srcDll) {
+                    Copy-Item -Force $srcDll $dstDll
+                    break
+                }
+            }
+        }
+    }
+}
+
+if (Test-Path $OutputZip) {
+    Remove-Item -Force $OutputZip
+}
+Compress-Archive -Path $StagingDir -DestinationPath $OutputZip -CompressionLevel Optimal
+
+Write-Host "Windows ZIP created:"
+Write-Host "  dir: $StagingDir"
+Write-Host "  zip: $OutputZip"
