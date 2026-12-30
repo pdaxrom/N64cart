@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DISPLAY_NAME="@ROMFS_GUI_APP_NAME@"
+APP_RELEASE_VERSION="@ROMFS_GUI_RELEASE_VERSION@"
+BUILD_DIR="@CMAKE_CURRENT_BINARY_DIR@"
+QT_MACDEPLOYQT_EXECUTABLE="@QT_MACDEPLOYQT_EXECUTABLE@"
+LIBUSB_LIBDIR="@LIBUSB_LIBDIR@"
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+
+DEFAULT_BUNDLE="${BUILD_DIR}/${APP_DISPLAY_NAME}.app"
+
+usage() {
+    cat <<EOF
+Usage: $0 [app-bundle] [output-dmg]
+
+Defaults:
+  app-bundle  ${DEFAULT_BUNDLE}
+  output-dmg  ${BUILD_DIR}/deploy/ROMFS_Manager-${APP_RELEASE_VERSION}-<arch>.dmg
+
+Environment variables:
+  CODESIGN_IDENTITY  Codesign identity (default: "-" for ad-hoc signing)
+EOF
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    usage
+    exit 0
+fi
+
+APP_BUNDLE_PATH="${1:-$DEFAULT_BUNDLE}"
+OUTPUT_DMG="${2:-}"
+
+if [[ ! -d "$APP_BUNDLE_PATH" ]]; then
+    echo "error: app bundle not found: $APP_BUNDLE_PATH" >&2
+    exit 1
+fi
+
+if [[ -z "$QT_MACDEPLOYQT_EXECUTABLE" || ! -x "$QT_MACDEPLOYQT_EXECUTABLE" ]]; then
+    echo "error: macdeployqt executable is not configured: $QT_MACDEPLOYQT_EXECUTABLE" >&2
+    exit 1
+fi
+
+APP_BINARY_SRC="${APP_BUNDLE_PATH}/Contents/MacOS/${APP_DISPLAY_NAME}"
+if [[ ! -x "$APP_BINARY_SRC" ]]; then
+    echo "error: bundle executable not found: $APP_BINARY_SRC" >&2
+    exit 1
+fi
+
+RAW_ARCHS="$(lipo -archs "$APP_BINARY_SRC")"
+read -r -a ARCH_LIST <<< "$RAW_ARCHS"
+if [[ "${#ARCH_LIST[@]}" -eq 1 ]]; then
+    ARCH="${ARCH_LIST[0]}"
+else
+    ARCH="universal"
+fi
+
+if [[ -z "$OUTPUT_DMG" ]]; then
+    OUTPUT_DMG="${BUILD_DIR}/deploy/ROMFS_Manager-${APP_RELEASE_VERSION}-${ARCH}.dmg"
+fi
+
+DEPLOY_DIR="$(dirname "$OUTPUT_DMG")"
+STAGING_DIR="${BUILD_DIR}/deploy/dmg-staging-${ARCH}"
+STAGED_APP="${STAGING_DIR}/${APP_DISPLAY_NAME}.app"
+STAGED_BIN="${STAGED_APP}/Contents/MacOS/${APP_DISPLAY_NAME}"
+STAGED_FW="${STAGED_APP}/Contents/Frameworks"
+
+echo "Building macOS DMG for ${APP_DISPLAY_NAME} ${APP_RELEASE_VERSION} (${ARCH})"
+echo "  bundle:  ${APP_BUNDLE_PATH}"
+echo "  staging: ${STAGING_DIR}"
+echo "  output:  ${OUTPUT_DMG}"
+
+rm -rf "$STAGING_DIR"
+mkdir -p "$STAGING_DIR" "$DEPLOY_DIR"
+cp -a "$APP_BUNDLE_PATH" "$STAGED_APP"
+
+# Run macdeployqt on the staged bundle
+"${QT_MACDEPLOYQT_EXECUTABLE}" "$STAGED_APP" -no-strip
+
+# Ensure libusb-1.0 is bundled inside Contents/Frameworks and referenced via @executable_path
+mkdir -p "$STAGED_FW"
+while IFS= read -r dep_path; do
+    [[ -z "$dep_path" ]] && continue
+    case "$dep_path" in
+        *libusb-1.0*.dylib)
+            if [[ "$dep_path" != @executable_path/* && "$dep_path" != @rpath/* && "$dep_path" != @loader_path/* ]]; then
+                dep_real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$dep_path" 2>/dev/null || echo "$dep_path")"
+                dep_base="$(basename "$dep_path")"
+                if [[ ! -f "${STAGED_FW}/${dep_base}" ]]; then
+                    cp -f "$dep_real" "${STAGED_FW}/${dep_base}"
+                    chmod 755 "${STAGED_FW}/${dep_base}"
+                fi
+                install_name_tool -id "@executable_path/../Frameworks/${dep_base}" "${STAGED_FW}/${dep_base}"
+                install_name_tool -change "$dep_path" "@executable_path/../Frameworks/${dep_base}" "$STAGED_BIN"
+            fi
+            ;;
+    esac
+done < <(otool -L "$STAGED_BIN" | tail -n +2 | awk '{print $1}')
+
+# If targeting a single architecture (e.g. arm64), strip unused slices from universal Qt frameworks/plugins
+if [[ "$ARCH" != "universal" ]]; then
+    while IFS= read -r -d '' mach_file; do
+        if file -b "$mach_file" | grep -q "Mach-O universal binary"; then
+            if lipo -archs "$mach_file" 2>/dev/null | tr ' ' '\n' | grep -qx "$ARCH"; then
+                lipo -thin "$ARCH" "$mach_file" -output "${mach_file}.thin"
+                mv -f "${mach_file}.thin" "$mach_file"
+            fi
+        fi
+    done < <(find "${STAGED_APP}/Contents" -type f -print0)
+fi
+
+# Strip quarantine/extended attributes and codesign the staged bundle (required on Apple Silicon)
+xattr -cr "$STAGED_APP" 2>/dev/null || true
+codesign --force --deep --sign "$CODESIGN_IDENTITY" "$STAGED_APP"
+codesign --verify --deep --strict "$STAGED_APP"
+
+# Add /Applications symlink for drag-and-drop installation
+ln -s /Applications "${STAGING_DIR}/Applications"
+
+# Create compressed read-only DMG
+rm -f "$OUTPUT_DMG"
+hdiutil create \
+    -volname "${APP_DISPLAY_NAME} ${APP_RELEASE_VERSION}" \
+    -srcfolder "$STAGING_DIR" \
+    -ov \
+    -format UDZO \
+    -imagekey zlib-level=9 \
+    "$OUTPUT_DMG"
+
+echo "macOS DMG created:"
+echo "  app: ${STAGED_APP}"
+echo "  dmg: ${OUTPUT_DMG}"

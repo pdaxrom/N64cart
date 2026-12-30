@@ -412,8 +412,8 @@ if(APPLE)
         MACOSX_BUNDLE_GUI_IDENTIFIER "org.pdaxrom.romfsmanager"
         MACOSX_BUNDLE_BUNDLE_NAME "${ROMFS_GUI_APP_NAME}"
         MACOSX_BUNDLE_INFO_STRING "${ROMFS_GUI_APP_NAME}"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
-        MACOSX_BUNDLE_BUNDLE_VERSION "1.0"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${ROMFS_GUI_RELEASE_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${ROMFS_GUI_RELEASE_VERSION}"
         MACOSX_BUNDLE_ICON_FILE "icon.icns"
     )
 
@@ -580,6 +580,19 @@ elseif(APPLE)
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS romfs-gui
             COMMENT "Running macdeployqt on ${ROMFS_GUI_APP_NAME}"
+            VERBATIM
+        )
+
+        set(ROMFS_GUI_MACOS_DMG_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/deploy-macos-dmg.sh")
+        configure_file(${CMAKE_CURRENT_SOURCE_DIR}/scripts/deploy-macos-dmg.sh.in
+                       ${ROMFS_GUI_MACOS_DMG_SCRIPT}
+                       @ONLY)
+        add_custom_target(dmg
+            COMMAND bash "${ROMFS_GUI_MACOS_DMG_SCRIPT}"
+                    "$<TARGET_BUNDLE_DIR:romfs-gui>"
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+            DEPENDS romfs-gui
+            COMMENT "Building macOS DMG for ${ROMFS_GUI_APP_NAME} ${ROMFS_GUI_RELEASE_VERSION}"
             VERBATIM
         )
     endif()

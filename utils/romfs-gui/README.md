@@ -44,6 +44,18 @@ Notes:
 - The CMake project prepends `/opt/homebrew/bin` and `/usr/local/bin` on macOS so Qt Creator can find Homebrew tools even when launched outside a shell.
 - The first configure installs manifest dependencies automatically unless you pass `-DVCPKG_MANIFEST_INSTALL=OFF`.
 - Run `cmake --build build-macos --target deploy` to execute `macdeployqt`.
+- Run `cmake --build build-macos --target dmg` to bundle a standalone compressed `.dmg` (`build-macos/deploy/ROMFS_Manager-<version>-<arch>.dmg`) with `macdeployqt`, bundled `libusb-1.0`, ad-hoc (or custom `CODESIGN_IDENTITY`) codesigning, and an `Applications` symlink.
+
+Example release `arm64` DMG build using standalone Qt and Homebrew `libusb`:
+```bash
+cmake -B build-macos -S . \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_PREFIX_PATH=/Users/sash/Qt/6.12.1/macos \
+  -DVCPKG_MANIFEST_INSTALL=OFF
+cmake --build build-macos -j$(sysctl -n hw.ncpu)
+cmake --build build-macos --target dmg
+```
 
 ## Linux Build
 
