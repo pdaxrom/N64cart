@@ -86,8 +86,10 @@ static const kbd_map_entry_t kbd_scancode_map[] = {
     /* Punctuation & symbols */
     { 0x0602, KBD_KEY_CHAR, ' ', ' ' },
     { 0x1004, KBD_KEY_CHAR, '-', '_' },
+    { 0x0703, KBD_KEY_CHAR, '=', '+' },
     { 0x0C04, KBD_KEY_CHAR, '[', '{' },
     { 0x0406, KBD_KEY_CHAR, ']', '}' },
+    { 0x0503, KBD_KEY_CHAR, '\\', '|' },
     { 0x1105, KBD_KEY_CHAR, ';', ':' },
     { 0x0504, KBD_KEY_CHAR, '\'', '"' },
     { 0x0902, KBD_KEY_CHAR, ',', '<' },
