@@ -956,7 +956,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
     case ACT_RENAME: {
         char new_name[ROMFS_MAX_NAME_LEN];
         romfs_mgr_safe_copy(new_name, sizeof(new_name), e->name);
-        if (ui_input_text("Rename", new_name, sizeof(new_name))) {
+        if (ui_input_text_typed("Rename", new_name, sizeof(new_name), UI_INPUT_FILENAME)) {
             char old_path[ROMFS_MGR_PATH_MAX];
             romfs_mgr_safe_copy(old_path, sizeof(old_path), e->path);
 
@@ -985,7 +985,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
     case ACT_NEW_TEXT_FILE: {
         char fname[ROMFS_MAX_NAME_LEN];
         fname[0] = '\0';
-        if (ui_input_text("New Text File", fname, sizeof(fname))) {
+        if (ui_input_text_typed("New Text File", fname, sizeof(fname), UI_INPUT_FILENAME)) {
             if (!is_valid_new_filename(fname)) {
                 ui_msgbox_error("Invalid Name", "Filename cannot contain / or \\", NULL);
                 break;
@@ -1024,7 +1024,7 @@ static void open_context_menu(const file_entry_t *e, ui_list_t *list, browser_se
     case ACT_NEW_FOLDER: {
         char folder_name[ROMFS_MAX_NAME_LEN];
         folder_name[0] = '\0';
-        if (ui_input_text("New Folder", folder_name, sizeof(folder_name))) {
+        if (ui_input_text_typed("New Folder", folder_name, sizeof(folder_name), UI_INPUT_FILENAME)) {
             uint32_t err = romfs_mgr_create_dir(folder_name);
             if (err != ROMFS_NOERR) {
                 ui_msgbox_error("Create Folder Failed", romfs_strerror(err), NULL);

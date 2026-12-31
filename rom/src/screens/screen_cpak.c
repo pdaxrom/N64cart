@@ -243,7 +243,8 @@ static void cpak_backup_to_flash(cpak_state_t *st)
         snprintf(filename, sizeof(filename), "cpak_p%d.mpk", (int)st->port + 1);
     }
 
-    if (!ui_input_text("Backup Filename (.mpk)", filename, sizeof(filename) - 4)) {
+    if (!ui_input_text_typed("Backup Filename (.mpk)", filename, sizeof(filename) - 4,
+                             UI_INPUT_FILENAME)) {
         return;
     }
 

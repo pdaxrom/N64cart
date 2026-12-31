@@ -17,23 +17,111 @@
 #define KB_CHAR_ROWS  4
 #define KB_ACT_COUNT  5
 
-static const char *const kb_rows_lower[KB_CHAR_ROWS] = {
+typedef enum {
+    KB_PAGE_LOWER = 0,
+    KB_PAGE_UPPER,
+    KB_PAGE_SYM,
+    KB_PAGE_COUNT,
+} kb_page_t;
+
+static const char *const kb_rows_lower_file[KB_CHAR_ROWS] = {
     "1234567890",
     "abcdefghij",
     "klmnopqrst",
     "uvwxyz_-.!"
 };
 
-static const char *const kb_rows_upper[KB_CHAR_ROWS] = {
+static const char *const kb_rows_upper_file[KB_CHAR_ROWS] = {
     "1234567890",
     "ABCDEFGHIJ",
     "KLMNOPQRST",
     "UVWXYZ_-.!"
 };
 
+static const char *const kb_rows_lower_path[KB_CHAR_ROWS] = {
+    "1234567890",
+    "abcdefghij",
+    "klmnopqrst",
+    "uvwxyz_-./"
+};
+
+static const char *const kb_rows_upper_path[KB_CHAR_ROWS] = {
+    "1234567890",
+    "ABCDEFGHIJ",
+    "KLMNOPQRST",
+    "UVWXYZ_-./"
+};
+
+static const char *const kb_rows_sym_text[KB_CHAR_ROWS] = {
+    "!@#$%^&*()",
+    "-_=+[]{};:",
+    "'\",.<>/?\\|",
+    "~`01234567"
+};
+
+static const char *const kb_rows_sym_path[KB_CHAR_ROWS] = {
+    "!@#$%^&*()",
+    "-_=+[]{};:",
+    "'\",.<>/?~`",
+    "0123456789"
+};
+
+static const char *const kb_rows_sym_file[KB_CHAR_ROWS] = {
+    "!@#$%^&*()",
+    "-_=+[]{};:",
+    "'\",.<>?~`_",
+    "0123456789"
+};
+
 static const char *const kb_act_labels[KB_ACT_COUNT] = {
     "DEL", "SPC", "CASE", "OK", "CAN"
 };
+
+static bool is_char_allowed(ui_input_type_t type, char ch)
+{
+    if (ch < 0x20 || ch > 0x7E) {
+        return false;
+    }
+    switch (type) {
+    case UI_INPUT_FILENAME:
+        return ch != '/' && ch != '\\' && ch != '|';
+    case UI_INPUT_PATH:
+        return ch != '\\' && ch != '|';
+    case UI_INPUT_TEXT:
+    default:
+        return true;
+    }
+}
+
+static const char *const *get_osk_rows(ui_input_type_t type, kb_page_t page)
+{
+    if (page == KB_PAGE_SYM) {
+        if (type == UI_INPUT_FILENAME) {
+            return kb_rows_sym_file;
+        }
+        if (type == UI_INPUT_PATH) {
+            return kb_rows_sym_path;
+        }
+        return kb_rows_sym_text;
+    }
+    if (type == UI_INPUT_FILENAME) {
+        return (page == KB_PAGE_UPPER) ? kb_rows_upper_file : kb_rows_lower_file;
+    }
+    return (page == KB_PAGE_UPPER) ? kb_rows_upper_path : kb_rows_lower_path;
+}
+
+static const char *get_page_btn_label(kb_page_t page)
+{
+    switch (page) {
+    case KB_PAGE_LOWER:
+        return "ABC";
+    case KB_PAGE_UPPER:
+        return "#+-";
+    case KB_PAGE_SYM:
+    default:
+        return "abc";
+    }
+}
 
 static bool is_word_char(char c)
 {
@@ -135,13 +223,13 @@ static void build_window_layout(bool show_osk, const char *title, const char *co
     }
 }
 
-bool ui_input_text(const char *title, char *buf, size_t max_len)
+bool ui_input_text_typed(const char *title, char *buf, size_t max_len, ui_input_type_t type)
 {
     if (!buf || max_len < 2) {
         return false;
     }
 
-    char edit[64];
+    char edit[256];
     size_t cap = max_len - 1;
     if (cap >= sizeof(edit)) {
         cap = sizeof(edit) - 1;
@@ -153,9 +241,11 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
     size_t cursor = len;
     size_t view_start = 0;
 
+    bool allow_empty = (type == UI_INPUT_TEXT);
+
     keyboard_poll();
     bool show_osk = !keyboard_is_connected();
-    bool upper = false;
+    kb_page_t kb_page = KB_PAGE_LOWER;
     int row = 1;
     int col = 0;
     bool cursor_on = true;
@@ -197,7 +287,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
 
         int fbtn = ui_window_handle_footer_click(&win, &in);
         if (fbtn == INP_F_OK) {
-            if (len > 0) {
+            if (len > 0 || allow_empty) {
                 strncpy(buf, edit, max_len - 1);
                 buf[max_len - 1] = '\0';
                 ui_dirty_all();
@@ -266,7 +356,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
                 return false;
 
             case KBD_KEY_ENTER:
-                if (len > 0) {
+                if (len > 0 || allow_empty) {
                     strncpy(buf, edit, max_len - 1);
                     buf[max_len - 1] = '\0';
                     ui_dirty_all();
@@ -356,7 +446,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
                     }
                 } else if (!in.kbd.alt) {
                     char ch = in.kbd.ch;
-                    if (ch >= 0x20 && ch <= 0x7E && ch != '/' && ch != '\\' && len < cap) {
+                    if (is_char_allowed(type, ch) && len < cap) {
                         insert_char_at(edit, &len, &cursor, cap, ch);
                         text_changed = true;
                     }
@@ -464,7 +554,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
             }
 
             if (in.pressed.z || in.pressed.c_up) {
-                upper = !upper;
+                kb_page = (kb_page_t)((kb_page + 1) % KB_PAGE_COUNT);
                 case_changed = true;
             }
             if (in.pressed.b) {
@@ -477,7 +567,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
                 return false;
             }
             if (in.pressed.start) {
-                if (len > 0) {
+                if (len > 0 || allow_empty) {
                     strncpy(buf, edit, max_len - 1);
                     buf[max_len - 1] = '\0';
                     ui_dirty_all();
@@ -486,10 +576,11 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
             }
 
             if (in.pressed.a) {
-                const char *const *rows = upper ? kb_rows_upper : kb_rows_lower;
+                const char *const *rows = get_osk_rows(type, kb_page);
                 if (row < KB_CHAR_ROWS) {
-                    if (len < cap) {
-                        insert_char_at(edit, &len, &cursor, cap, rows[row][col]);
+                    char ch = rows[row][col];
+                    if (is_char_allowed(type, ch) && len < cap) {
+                        insert_char_at(edit, &len, &cursor, cap, ch);
                         text_changed = true;
                     }
                 } else {
@@ -500,17 +591,17 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
                         }
                         break;
                     case 1: /* SPC */
-                        if (len < cap) {
+                        if (is_char_allowed(type, ' ') && len < cap) {
                             insert_char_at(edit, &len, &cursor, cap, ' ');
                             text_changed = true;
                         }
                         break;
                     case 2: /* CASE */
-                        upper = !upper;
+                        kb_page = (kb_page_t)((kb_page + 1) % KB_PAGE_COUNT);
                         case_changed = true;
                         break;
                     case 3: /* OK */
-                        if (len > 0) {
+                        if (len > 0 || allow_empty) {
                             strncpy(buf, edit, max_len - 1);
                             buf[max_len - 1] = '\0';
                             ui_dirty_all();
@@ -606,7 +697,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
                     int act_y = grid_y + KB_CHAR_ROWS * (cell_h + gap_y) + 4;
                     int act_x0 = win.x + (win.w - act_total_w) / 2;
 
-                    const char *const *rows = upper ? kb_rows_upper : kb_rows_lower;
+                    const char *const *rows = get_osk_rows(type, kb_page);
                     for (int r = 0; r < KB_CHAR_ROWS; r++) {
                         for (int c = 0; c < KB_COLS; c++) {
                             int kx = grid_x + c * (cell_w + gap_x);
@@ -628,7 +719,7 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
                             continue;
                         }
                         bool sel = (row == KB_CHAR_ROWS && col == a);
-                        const char *lbl = (a == 2) ? (upper ? "abc" : "ABC") : kb_act_labels[a];
+                        const char *lbl = (a == 2) ? get_page_btn_label(kb_page) : kb_act_labels[a];
                         uint32_t col_txt = UI_COL_TEXT;
                         if (a == 3) {
                             col_txt = UI_COL_TEXT_OK;
@@ -648,4 +739,9 @@ bool ui_input_text(const char *title, char *buf, size_t max_len)
     }
 
     return false;
+}
+
+bool ui_input_text(const char *title, char *buf, size_t max_len)
+{
+    return ui_input_text_typed(title, buf, max_len, UI_INPUT_TEXT);
 }

@@ -359,7 +359,8 @@ bool screen_save_picker_open(const char *current_save_path, char *out_path, size
                 break;
             } else if (it->kind == SPICK_NEW_SRA) {
                 char name[64] = { 0 };
-                if (ui_input_text("New 128KB Save Name (.sra)", name, sizeof(name)) && name[0] != '\0') {
+                if (ui_input_text_typed("New 128KB Save Name (.sra)", name, sizeof(name),
+                                        UI_INPUT_FILENAME) && name[0] != '\0') {
                     if (!is_valid_sra_filename(name)) {
                         ui_msgbox_error("Invalid Name", "Filename cannot contain / \\ |", name);
                     } else {
@@ -538,18 +539,21 @@ static void show_bootenv_help(bool is_sra_mode)
 static bool add_var_interactive(bootenv_list_t *bl)
 {
     char key[BOOTENV_KEY_MAX] = { 0 };
-    if (!ui_input_text("Variable Name (e.g. kernname)", key, sizeof(key)) || key[0] == '\0') {
+    if (!ui_input_text_typed("Variable Name (e.g. kernname)", key, sizeof(key),
+                             UI_INPUT_TEXT) || key[0] == '\0') {
         return false;
     }
 
     char val[BOOTENV_VAL_MAX] = { 0 };
-    if (strcmp(key, "kernname") == 0 || strcmp(key, "Kernname") == 0) {
+    bool is_kern = (strcmp(key, "kernname") == 0 || strcmp(key, "Kernname") == 0);
+    if (is_kern) {
         romfs_mgr_safe_copy(val, sizeof(val), "/unix");
     }
 
     char prompt[80];
     snprintf(prompt, sizeof(prompt), "Value for %s", key);
-    if (!ui_input_text(prompt, val, sizeof(val))) {
+    if (!ui_input_text_typed(prompt, val, sizeof(val),
+                             is_kern ? UI_INPUT_PATH : UI_INPUT_TEXT)) {
         return false;
     }
 
@@ -571,7 +575,8 @@ static bool preset_kernname_interactive(bootenv_list_t *bl, int *out_idx)
         romfs_mgr_safe_copy(val, sizeof(val), "/unix");
     }
 
-    if (!ui_input_text("kernname (must start with /unix)", val, sizeof(val))) {
+    if (!ui_input_text_typed("kernname (must start with /unix)", val, sizeof(val),
+                             UI_INPUT_PATH)) {
         return false;
     }
 
@@ -598,7 +603,10 @@ static bool edit_var_value_interactive(bootenv_list_t *bl, int idx)
 
     char prompt[80];
     snprintf(prompt, sizeof(prompt), "Value for %s", bl->vars[idx].key);
-    if (!ui_input_text(prompt, val, sizeof(val))) {
+    bool is_kern = (strcmp(bl->vars[idx].key, "kernname") == 0 ||
+                    strcmp(bl->vars[idx].key, "Kernname") == 0);
+    if (!ui_input_text_typed(prompt, val, sizeof(val),
+                             is_kern ? UI_INPUT_PATH : UI_INPUT_TEXT)) {
         return false;
     }
 
@@ -619,7 +627,8 @@ static bool rename_var_key_interactive(bootenv_list_t *bl, int idx)
     char key[BOOTENV_KEY_MAX];
     romfs_mgr_safe_copy(key, sizeof(key), bl->vars[idx].key);
 
-    if (!ui_input_text("Rename Variable Key", key, sizeof(key)) || key[0] == '\0') {
+    if (!ui_input_text_typed("Rename Variable Key", key, sizeof(key),
+                             UI_INPUT_TEXT) || key[0] == '\0') {
         return false;
     }
 
