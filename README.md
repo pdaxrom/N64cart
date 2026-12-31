@@ -33,6 +33,7 @@ The N64 ROM boot code is derived from [N64FlashcartMenu](https://github.com/Polp
 ## Documentation
 
 - **[ROM Manager User Guide](docs/ROM_MANAGER.md)** — complete `n64cart-manager` reference: controls (controller, Randnet keyboard, N64 mouse), file manager, ROM options, GameShark cheats, emulators, Controller Pak manager, image/text viewers & editor, settings, and `/n64cart.cfg`.
+- **[8-bit & 16-bit Emulators Guide](docs/EMULATORS.md)** — setup instructions, save handling, and links to both our N64cart-adapted emulator forks (`sodium64`, `smsPlus64`) and unmodified emulators (`Neon64 v2`, `GB64`).
 - **[libdragon & Hardware GDB Guide](docs/LIBDRAGON_GDB.md)** — building and using the N64cart-adapted [libdragon (`n64cart_support`)](https://github.com/pdaxrom/libdragon/tree/n64cart_support) fork, native hardware & `romfs:/` APIs, UART logging, and live hardware debugging with `mips64-elf-gdb`.
 
 ## Concept
